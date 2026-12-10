@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>パトロール順の提案（沖縄）</title>
+  </head>
+  <body data-tab="results">
+    <div id="map" aria-label="地図"></div>
+    <p id="map-error" class="map-error" role="alert" hidden></p>
+    <nav class="card basemap segmented" id="basemap" aria-label="背景地図"></nav>
+    <div id="tooltip" class="tooltip" hidden></div>
+
+    <header class="card title">
+      <h1>パトロール順の提案（沖縄）</h1>
+      <p class="place" id="place">読み込んでいます…</p>
+      <dl class="facts" id="facts"></dl>
+    </header>
+
+    <aside class="card panel left" id="conditions" aria-labelledby="conditions-title">
+      <h2 id="conditions-title">条件</h2>
+      <form id="form" onsubmit="return false">
+        <p class="loading-note">犯罪の発生データを読みこんでいます。</p>
+      </form>
+    </aside>
+
+    <aside class="card panel right" id="results" aria-labelledby="results-title" aria-live="polite">
+      <h2 id="results-title">結果</h2>
+      <p class="results-for" id="results-for"></p>
+      <div id="results-body"></div>
+      <details class="more" id="patterns">
+        <summary>見つかったパターン（天気・月の満ち欠け・曜日）</summary>
+        <div id="patterns-body"></div>
+      </details>
+      <details class="more" id="about">
+        <summary>この計算の確かさ（データ・出典）</summary>
+        <div id="about-body" class="prose"></div>
+      </details>
+    </aside>
+
+    <nav class="tabbar" aria-label="画面の切りかえ">
+      <button type="button" data-tab="conditions">条件</button>
+      <button type="button" data-tab="map">地図</button>
+      <button type="button" data-tab="results">結果</button>
+    </nav>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

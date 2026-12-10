@@ -7,3 +7,4 @@ data/ngsi-ld/
 node_modules/
 dist/
 .env.local
+.lint-passed
