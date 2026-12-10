@@ -101,7 +101,7 @@ export function distanceKm(a: { lng: number; lat: number }, b: { lng: number; la
 
 /**
  * 巡回順：最も危険な地点から始め、いちばん近い地点を順につなぎ、
- * 遠回りになる並びを入れ替えて（2-opt）移動距離を短くする
+ * 遠回りになる並びを入れ替え（2-opt）、1 か所ずつ別の位置へ移して（or-opt）移動距離を短くする
  */
 export function orderRoute(ids: number[], risks: Map<number, number>, townsById: Map<number, Town>): number[] {
   if (ids.length === 0) return [];
@@ -137,6 +137,23 @@ export function orderRoute(ids: number[], risks: Map<number, number>, townsById:
           improved = true;
         }
       }
+    }
+    for (let i = 1; i < order.length; i++) {
+      const cur = totalDistanceKm(order, townsById);
+      const [node] = order.splice(i, 1);
+      let bestPos = i;
+      let bestLen = cur;
+      for (let p = 1; p <= order.length; p++) {
+        order.splice(p, 0, node!);
+        const len = totalDistanceKm(order, townsById);
+        order.splice(p, 1);
+        if (len < bestLen - 1e-9) {
+          bestLen = len;
+          bestPos = p;
+        }
+      }
+      order.splice(bestPos, 0, node!);
+      if (bestPos !== i) improved = true;
     }
   }
   return order;
