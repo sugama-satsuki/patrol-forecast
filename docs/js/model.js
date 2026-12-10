@@ -65,28 +65,44 @@ export function distanceKm(a, b) {
 }
 
 /**
- * 巡回順：最も危険な地点から始め、
- * 「危険度 ÷ (距離 + 0.3km)」が最大の地点を次に選ぶ
+ * 巡回順：最も危険な地点から始め、いちばん近い地点を順につなぎ、
+ * 線が交差するところを入れ替えて（2-opt）移動距離を短くする
  */
 export function orderRoute(ids, risks, townsById) {
   if (ids.length === 0) return [];
+  const d = (a, b) => distanceKm(townsById.get(a), townsById.get(b));
   const rest = new Set(ids);
   let cur = ids.reduce((a, b) => ((risks.get(b) ?? 0) > (risks.get(a) ?? 0) ? b : a));
   const order = [cur];
   rest.delete(cur);
   while (rest.size) {
     let best = null;
-    let bestScore = -Infinity;
+    let bestD = Infinity;
     for (const id of rest) {
-      const score = (risks.get(id) ?? 0) / (distanceKm(townsById.get(cur), townsById.get(id)) + 0.3);
-      if (score > bestScore) {
-        bestScore = score;
+      const dd = d(cur, id);
+      if (dd < bestD) {
+        bestD = dd;
         best = id;
       }
     }
     order.push(best);
     rest.delete(best);
     cur = best;
+  }
+  let improved = true;
+  while (improved) {
+    improved = false;
+    for (let i = 1; i < order.length - 1; i++) {
+      for (let j = i + 1; j < order.length; j++) {
+        const a = order[i - 1], b = order[i], c = order[j], e = order[j + 1];
+        const before = d(a, b) + (e !== undefined ? d(c, e) : 0);
+        const after = d(a, c) + (e !== undefined ? d(b, e) : 0);
+        if (after < before - 1e-9) {
+          order.splice(i, j - i + 1, ...order.slice(i, j + 1).reverse());
+          improved = true;
+        }
+      }
+    }
   }
   return order;
 }
@@ -150,4 +166,21 @@ export function evaluateMonth({ base, days, incidents, townIds, k, fixedTop }) {
 /** 救える人数の推定（提案先の被害件数 × 抑止率の仮定） */
 export function estimateSaved(hits, deterrenceRate) {
   return Math.floor(hits * deterrenceRate);
+}
+
+/** 日の特徴量（作成スクリプトの day_features と同じ定義） */
+export function dayFeatures(dateStr, { precip, tmax }) {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  const f = { dow1: 0, dow2: 0, dow3: 0, dow4: 0, dow5: 0, dow6: 0 };
+  const wd = d.getUTCDay(); // 日=0, 月=1 … 土=6
+  if (wd >= 1) f[`dow${wd}`] = 1;
+  const start = Date.UTC(d.getUTCFullYear(), 0, 1);
+  const doy = Math.round((d.getTime() - start) / 86400000) + 1;
+  f.sin1 = Math.sin((2 * Math.PI * doy) / 365.25);
+  f.cos1 = Math.cos((2 * Math.PI * doy) / 365.25);
+  f.rain = precip >= 1 ? 1 : 0;
+  f.heavy = precip >= 10 ? 1 : 0;
+  f.tmax = tmax;
+  f.moon = moonIllumination(dateStr);
+  return f;
 }

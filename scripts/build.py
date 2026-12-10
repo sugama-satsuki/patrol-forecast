@@ -56,7 +56,8 @@ ZEN2HAN = str.maketrans("０１２３４５６７８９", "0123456789")
 # ---------- 小さな関数（テスト対象） ----------
 
 def parse_date(s):
-    m = re.match(r"^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$", (s or "").strip())
+    s = (s or "").strip()
+    m = re.match(r"^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$", s) or re.match(r"^(\d{4})(\d{2})(\d{2})$", s)
     if not m:
         return None
     return f"{int(m[1]):04d}-{int(m[2]):02d}-{int(m[3]):02d}"
@@ -332,6 +333,8 @@ def main():
             unmatched += 1
 
     valid = [r for r in rows if r["date"]]
+    if len(valid) / len(rows) < 0.99:
+        raise SystemExit(f"日付を読めない行が多すぎます: {len(rows) - len(valid)} / {len(rows)}")
     os.makedirs(OUT, exist_ok=True)
 
     # 振り返り用：検証月の前月末までで学習

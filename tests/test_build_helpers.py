@@ -14,6 +14,9 @@ class ParseDate(unittest.TestCase):
     def test_hyphen_format(self):
         self.assertEqual(build.parse_date("2025-12-01"), "2025-12-01")
 
+    def test_compact_format_used_in_2024_files(self):
+        self.assertEqual(build.parse_date("20240926"), "2024-09-26")
+
     def test_unknown_returns_none(self):
         self.assertIsNone(build.parse_date("不明"))
         self.assertIsNone(build.parse_date(""))
