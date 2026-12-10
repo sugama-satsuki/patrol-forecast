@@ -1,0 +1,5 @@
+node_modules/
+.worktrees/
+data/raw/
+__pycache__/
+.env
