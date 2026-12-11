@@ -184,3 +184,24 @@ details.day .focus[aria-pressed='true'] { background: var(--accent); color: #fff
 .legend-title { margin: 0 0 4px; font-size: 12px; color: var(--text-muted); }
 .heat-legend { flex-wrap: wrap; gap: 4px 10px; }
 .heat-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.fgroup { border-top: 1px solid var(--bg-sub-strong); padding: 6px 0; }
+.fgroup summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; font-weight: 600; list-style: none; }
+.fgroup summary::-webkit-details-marker { display: none; }
+.fgroup summary::before { content: '▸'; color: var(--text-muted); font-size: 11px; }
+.fgroup[open] summary::before { content: '▾'; }
+.fgroup .fsel { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--text-muted); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 65%; }
+.fgroup .fsel.on { color: var(--accent); font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 2px; }
+.chip { border: 1px solid var(--bg-sub-strong); background: var(--bg-sub); border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; display: inline-flex; align-items: baseline; gap: 5px; }
+.chip small { font-size: 10px; color: var(--text-muted); }
+.chip[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chip[aria-pressed='true'] small { color: rgba(255, 255, 255, 0.85); }
+.chip.zero:not([aria-pressed='true']) { opacity: 0.5; }
+.chip.all { font-weight: 600; }
+.field-label .link { margin-left: auto; border: 0; background: none; color: var(--accent); font-size: 12px; cursor: pointer; padding: 0; }
+.funnel { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.funnel li { display: grid; grid-template-columns: minmax(0, 1.3fr) 1fr auto; gap: 8px; align-items: center; font-size: 12px; }
+.funnel .fl { overflow-wrap: anywhere; }
+.funnel .bar { height: 8px; background: var(--bg-sub); border-radius: 4px; overflow: hidden; }
+.funnel .bar > span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.funnel .n { font-variant-numeric: tabular-nums; font-weight: 600; }

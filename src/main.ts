@@ -20,7 +20,8 @@ import {
 import { formatExpected, rankOf } from './format';
 import { fetchAllEntities, getToken, incidentsToHistory, INCIDENT_ATTRS, testMonthIncidents, WEATHER_ATTRS, weatherToSeries, type HistoryData } from './geonicdb';
 import { hashOf, modeFromHash, viewOf, type Mode, type View } from './view';
-import { countDays, dateOf, filterByWeather, filterHistory, monthlyCounts, monthlyRain, topDays, townCounts, crossTab, dayKind, DIMENSIONS, heatBin, heatBins, type CrossTable, type DayKind, type DimKey, type HistoryRow } from './history';
+import { dateOf, monthlyCounts, monthlyRain, topDays, townCounts, crossTab, dayKind, DIMENSIONS, heatBin, heatBins, type CrossTable, type DimKey, type HistoryRow } from './history';
+import { applyFilters, describeFilters, emptyFilters, facetCounts, FILTER_DIMS, funnel, matchesDay, type FilterContext, type FilterKey, type Filters } from './filter';
 import { boundsOf, columnPolygon, isNightBlock, type LngLat } from './geo';
 import { addPatrolLayers, BASEMAPS, createMap, loadMachGl, pushPatrolData, styleUrl, type BasemapKind, type MachMap, type MapMouseEvent } from './map';
 
@@ -161,7 +162,7 @@ const state = {
   weather: 'dry' as (typeof WEATHERS)[number]['key'],
   tmax: 22,
   basemap: (localStorage.getItem('patrol:basemap') as BasemapKind | null) ?? 'plain',
-  hist: { city: '' as string, year: null as number | null, type: null as number | null, block: null as number | null, weather: null as DayKind | null, focusDay: null as number | null, crossRow: 'dow' as DimKey, crossCol: 'hour' as DimKey, crossMode: 'count' as 'count' | 'perDay' },
+  hist: { city: '' as string, f: emptyFilters() as Filters, open: new Set<FilterKey>(['year', 'type', 'block', 'weather']), focusDay: null as number | null, crossRow: 'dow' as DimKey, crossCol: 'hour' as DimKey, crossMode: 'count' as 'count' | 'perDay' },
 };
 
 const cityTownIds = () => towns.filter((t) => t.city === state.city).map((t) => t.id);
@@ -230,11 +231,50 @@ $('views').addEventListener('click', (e) => {
 });
 window.addEventListener('hashchange', () => setMode(modeFromHash(location.hash, state.mode)));
 
+function filterContext(): FilterContext {
+  const station = histStation();
+  return {
+    start: history.start, precip: station.precip, tmax: station.tmax, years: histYears,
+    types: meta.types.map((t) => t.label), places: history.labels.place, locks: history.labels.lock,
+  };
+}
+const cityRows = () => {
+  const c = state.hist.city ? history.cities.indexOf(state.hist.city) : -1;
+  return c < 0 ? history.rows : history.rows.filter((r) => r[0] === c);
+};
+const FILTER_HINT: Partial<Record<FilterKey, () => string>> = {
+  block: () => '時間帯で絞ると、発生時刻の分からない被害は外れます。',
+  weather: () => `${histStation().name}の1日の雨の量（気象庁の観測値）で、降らない＝1mm未満・雨＝1mm以上10mm未満・大雨＝10mm以上の日です${state.hist.city ? '' : '（県全体は那覇の値）'}。観測値の欠けた日は外れます。`,
+  temp: () => `${histStation().name}のその日の最高気温（気象庁の観測値）です。観測値の欠けた日は外れます。`,
+  place: () => '元のデータの「発生場所」です。',
+  lock: () => '元のデータの「施錠関係」です。罪種によっては記載がありません（記載なし）。',
+};
+
 function renderHistoryForm(): void {
   const h = state.hist;
   const histCities = history.cities
     .map((c, i) => [c, history.rows.filter((r) => r[0] === i).length] as const)
     .sort((a, b) => b[1] - a[1]);
+  const ctx = filterContext();
+  const counts = facetCounts(cityRows(), ctx, h.f);
+  const anyActive = FILTER_DIMS.some((d) => h.f[d.key].length);
+  const groups = FILTER_DIMS.map((d) => {
+    const sel = h.f[d.key];
+    const opts = d.options(ctx);
+    const chosen = opts.filter((o) => sel.includes(o.v)).map((o) => o.label);
+    const hint = FILTER_HINT[d.key]?.();
+    return `<details class="fgroup" data-fgroup="${d.key}" ${h.open.has(d.key) || sel.length ? 'open' : ''}>
+      <summary><span class="fname">${d.name}</span><span class="fsel ${sel.length ? 'on' : ''}">${sel.length ? esc(chosen.join('・')) : 'すべて'}</span></summary>
+      <div class="chips" role="group" aria-label="${d.name}">
+        <button type="button" class="chip all" data-fclear="${d.key}" aria-pressed="${!sel.length}">すべて</button>
+        ${opts.map((o, i) => {
+          const n = counts[d.key][i]!;
+          return `<button type="button" class="chip ${n ? '' : 'zero'}" data-fdim="${d.key}" data-v="${o.v}" aria-pressed="${sel.includes(o.v)}">${esc(o.label)}<small>${fmt.format(n)}</small></button>`;
+        }).join('')}
+      </div>
+      ${hint ? `<p class="field-hint">${esc(hint)}</p>` : ''}
+    </details>`;
+  }).join('');
   $('form').innerHTML = `
     ${modeField()}
     <div class="field">
@@ -244,24 +284,9 @@ function renderHistoryForm(): void {
         .join('')}</select>
     </div>
     <div class="field">
-      <div class="field-label">期間</div>
-      ${seg('year', [{ v: '', label: '3年分' }, ...histYears.map((y) => ({ v: String(y), label: `${y}年` }))], h.year == null ? '' : String(h.year))}
-    </div>
-    <div class="field">
-      <label class="field-label" for="hist-type">罪種</label>
-      <select id="hist-type"><option value="">すべて</option>${meta.types
-        .map((t, i) => `<option value="${i}" ${h.type === i ? 'selected' : ''}>${esc(t.label)}</option>`)
-        .join('')}</select>
-    </div>
-    <div class="field">
-      <div class="field-label">時間帯</div>
-      ${seg('hblock', [{ v: '', label: 'すべて' }, ...BLOCKS.map((b, i) => ({ v: String(i), label: b }))], h.block == null ? '' : String(h.block), 'wrap')}
-      <p class="field-hint">時間帯で絞ると、発生時刻の分からない被害は外れます。</p>
-    </div>
-    <div class="field">
-      <div class="field-label">天気</div>
-      ${seg('hweather', [{ v: '', label: 'すべて' }, { v: 'rain', label: '雨の日' }, { v: 'dry', label: '降らない日' }], h.weather ?? '')}
-      <p class="field-hint">${esc(histStation().name)}の観測所で 1日に 1mm 以上降った日を雨の日とします（気象庁の観測値${state.hist.city ? '' : '。県全体は那覇で分けます'}）。観測値が欠けている日は外れます。</p>
+      <div class="field-label"><span>条件の組み合わせ</span>${anyActive ? '<button type="button" class="link" data-fclear-all>すべて外す</button>' : ''}</div>
+      <p class="field-hint">押すたびに選ぶ・外すが切り替わります。同じ項目の中は「または」、項目どうしは「かつ」でつなぎます。数字は、ほかの条件のままそれを選んだときの件数です。</p>
+      ${groups}
     </div>`;
 }
 
@@ -306,6 +331,21 @@ function renderForm(evalRes: ReturnType<typeof evaluateMonth>): void {
 }
 
 $('form').addEventListener('click', (e) => {
+  const t = e.target as HTMLElement;
+  const chip = t.closest('button[data-fdim]') as HTMLButtonElement | null;
+  const clear = t.closest('button[data-fclear]') as HTMLButtonElement | null;
+  if (chip || clear || t.closest('button[data-fclear-all]')) {
+    const f = state.hist.f;
+    if (chip) {
+      const k = chip.dataset.fdim as FilterKey;
+      const v = Number(chip.dataset.v);
+      f[k] = f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v].sort((a, b) => a - b);
+    } else if (clear) f[clear.dataset.fclear as FilterKey] = [];
+    else state.hist.f = emptyFilters();
+    state.hist.focusDay = null;
+    render();
+    return;
+  }
   const btn = (e.target as HTMLElement).closest('button[data-v]') as HTMLButtonElement | null;
   const group = btn?.closest('[data-seg]') as HTMLElement | null;
   if (!btn || !group) return;
@@ -314,9 +354,6 @@ $('form').addEventListener('click', (e) => {
     case 'mode':
       setMode(v as Mode);
       return;
-    case 'year': state.hist.year = v ? Number(v) : null; break;
-    case 'hblock': state.hist.block = v ? Number(v) : null; break;
-    case 'hweather': state.hist.weather = (v || null) as DayKind | null; break;
     case 'k': state.k = Number(v); break;
     case 'block': state.block = Number(v); break;
     case 'weather': state.weather = v as typeof state.weather; break;
@@ -328,10 +365,16 @@ $('form').addEventListener('change', (e) => {
   if (el.id === 'city') { state.city = el.value; state.reviewDate = ''; fitCity(); }
   if (el.id === 'review-date') state.reviewDate = el.value;
   if (el.id === 'hist-city') { state.hist.city = el.value; render(); fitCity(); return; }
-  if (el.id === 'hist-type') state.hist.type = el.value === '' ? null : Number(el.value);
   if (el.id === 'plan-date' && el.value) state.planDate = el.value;
   render();
 });
+$('form').addEventListener('toggle', (e) => {
+  const d = e.target as HTMLDetailsElement;
+  const k = d.dataset?.fgroup as FilterKey | undefined;
+  if (!k) return;
+  if (d.open) state.hist.open.add(k);
+  else state.hist.open.delete(k);
+}, true);
 $('form').addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement;
   if (el.id === 'tmax') state.tmax = Number(el.value);
@@ -563,24 +606,36 @@ function dayItem(day: number, list: HistoryRow[], station: WeatherData['regions'
 function renderHistory(): void {
   const h = state.hist;
   renderHistoryForm();
-  const cityIdx = h.city ? history.cities.indexOf(h.city) : null;
-  const baseRows = filterHistory(history.rows, history.start, { city: cityIdx, year: h.year, type: h.type, block: h.block });
   const station = histStation();
-  const rows = h.weather ? filterByWeather(baseRows, station.precip, h.weather) : baseRows;
-  const from = h.year ? `${h.year}-01` : history.start.slice(0, 7);
-  const to = h.year ? `${h.year}-12` : history.end.slice(0, 7);
-  const fromOff = offsetOf(`${from}-01`);
-  const toOff = h.year ? offsetOf(`${h.year}-12-31`) : offsetOf(history.end);
-  const dayCount = countDays(station.precip, fromOff, toOff);
+  const ctx = filterContext();
+  const all = cityRows();
+  const rows = applyFilters(all, ctx, h.f);
+  const steps = funnel(all, ctx, h.f);
+  const years = h.f.year.length ? h.f.year : histYears;
+  const yFrom = Math.min(...years), yTo = Math.max(...years);
+  const from = h.f.year.length ? `${yFrom}-01` : history.start.slice(0, 7);
+  const to = h.f.year.length ? `${yTo}-12` : history.end.slice(0, 7);
+  const fromOff = Math.max(0, offsetOf(`${from}-01`));
+  const toOff = Math.min(offsetOf(history.end), h.f.year.length ? offsetOf(`${yTo}-12-31`) : offsetOf(history.end));
+  const dayList: number[] = [];
+  for (let d = fromOff; d <= toOff; d++) if (matchesDay(d, ctx, h.f)) dayList.push(d);
+  const noWeather = { ...h.f, weather: [] };
+  const cmpRows = applyFilters(all, ctx, noWeather);
+  const cmpDays = { rain: 0, dry: 0, missing: 0 };
+  for (let d = fromOff; d <= toOff; d++) {
+    if (!matchesDay(d, ctx, noWeather)) continue;
+    const k = dayKind(station.precip[d]);
+    if (k) cmpDays[k] += 1;
+    else cmpDays.missing += 1;
+  }
   const rainMonths = monthlyRain(station.precip, history.start, from, to);
-  const kindName = { rain: '雨の日', dry: '降らない日' } as const;
   const top = topDays(rows, 10);
   if (h.focusDay != null && !top.some((d) => d.day === h.focusDay)) h.focusDay = null;
   const months = monthlyCounts(rows, history.start, from, to);
   const crossCtx = {
     start: history.start, from: fromOff, to: toOff, precip: station.precip, tmax: station.tmax,
-    types: meta.types.map((t) => t.label), years: h.year ? [h.year] : histYears,
-    useDay: h.weather ? (d: number) => dayKind(station.precip[d]) === h.weather : undefined,
+    types: meta.types.map((t) => t.label), years,
+    useDay: (d: number) => matchesDay(d, ctx, h.f),
   };
   const crossCounts = crossTab(rows, crossCtx, h.crossRow, h.crossCol, 'count');
   const cross = h.crossMode === 'count' ? crossCounts : crossTab(rows, crossCtx, h.crossRow, h.crossCol, 'perDay');
@@ -588,35 +643,41 @@ function renderHistory(): void {
   const uses = (k: DimKey) => h.crossRow === k || h.crossCol === k;
   const usesWeather = uses('weather') || uses('temp');
   const tc = townCounts(rows);
-  const days = (Date.parse(`${to}-01T00:00:00Z`) - Date.parse(`${from}-01T00:00:00Z`)) / 86400000 + new Date(Date.UTC(Number(to.slice(0, 4)), Number(to.slice(5)), 0)).getUTCDate();
   const noPoint = rows.filter((r) => r[1] < 0).length;
   const peak = [...months].sort((a, b) => b.n - a.n)[0];
   const place = h.city || '沖縄県全体';
-  const period = h.year ? `${h.year}年` : `${history.start.slice(0, 4)}〜${history.end.slice(0, 4)}年`;
-  const typeName = h.type == null ? 'すべての罪種' : meta.types[h.type]!.label;
+  const period = h.f.year.length ? (h.f.year.length === 1 ? `${yFrom}年` : h.f.year.map((y) => `${y}`).join('・') + '年') : `${history.start.slice(0, 4)}〜${history.end.slice(0, 4)}年`;
+  const sentence = describeFilters(h.f, ctx, place);
 
   $('place').textContent = place;
   $('facts').innerHTML = `<div><dt>期間</dt><dd>${period}</dd></div><div><dt>被害</dt><dd>${fmt.format(rows.length)}件</dd></div><div><dt>町丁目</dt><dd>${tc.length}</dd></div>`;
-  $('results-for').textContent = `${place}・${period}・${typeName}・${h.block == null ? 'すべての時間帯' : BLOCKS[h.block]}${h.weather ? `・${kindName[h.weather]}` : ''}`;
-  const rainRows = filterByWeather(baseRows, station.precip, 'rain').length;
-  const dryRows = filterByWeather(baseRows, station.precip, 'dry').length;
+  $('results-for').textContent = `${period}・${sentence}`;
+  const rainRows = cmpRows.filter((r) => dayKind(station.precip[r[2]]) === 'rain').length;
+  const dryRows = cmpRows.filter((r) => dayKind(station.precip[r[2]]) === 'dry').length;
   const perDay = (n: number, d: number) => (d ? n / d : 0);
-  const cmpMax = Math.max(perDay(rainRows, dayCount.rain), perDay(dryRows, dayCount.dry), 1e-9);
+  const cmpMax = Math.max(perDay(rainRows, cmpDays.rain), perDay(dryRows, cmpDays.dry), 1e-9);
   const cmpBar = (name: string, n: number, d: number) =>
     `<li><span>${name}（${fmt.format(d)}日）</span><span class="bar"><span style="width:${(perDay(n, d) / cmpMax) * 100}%"></span></span><span class="n">${perDay(n, d).toFixed(1)}件</span></li>`;
-  const perDayKpi = h.weather
-    ? kpi('1日あたり', perDay(rows.length, dayCount[h.weather]).toFixed(1), '件', `${kindName[h.weather]} ${fmt.format(dayCount[h.weather])}日で割った平均`, '', TAG.fact)
-    : kpi('1日あたり', (rows.length / days).toFixed(1), '件', `${fmt.format(days)}日で割った平均`, '', TAG.fact);
+  const perDayKpi = kpi('1日あたり', perDay(rows.length, dayList.length).toFixed(1), '件', `条件に合う ${fmt.format(dayList.length)}日で割った平均`, '', TAG.fact);
+  const stepMax = Math.max(steps[0]!.n, 1);
+  const funnelHtml = steps.length > 1
+    ? `<div class="block">
+      <h3>絞り込みの流れ</h3>
+      <ol class="funnel">${steps.map((st, i) => `<li><span class="fl">${i ? '＋ ' : ''}${esc(st.label)}</span><span class="bar"><span style="width:${(st.n / stepMax) * 100}%"></span></span><span class="n">${fmt.format(st.n)}件</span></li>`).join('')}</ol>
+      <p class="small muted">${esc(place)}の被害に、選んだ条件を上から順に重ねたときの件数です。<span class="tag fact">実績</span></p>
+    </div>`
+    : '';
 
   const topN = tc.slice(0, 10);
   const maxN = Math.max(topN[0]?.n ?? 1, 1);
   const ex = history.excluded;
   $('results-body').innerHTML = `
     <div class="kpis">
-      ${kpi('この条件の被害', fmt.format(rows.length), '件', `${period}。1件＝被害に遭った1人です。`, 'main', TAG.fact)}
+      ${kpi('この条件の被害', fmt.format(rows.length), '件', `${esc(period)}、${esc(sentence)}。1件＝被害に遭った1人です。`, 'main', TAG.fact)}
       ${perDayKpi}
       ${kpi('いちばん多い月', peak && peak.n ? `${Number(peak.month.slice(5))}月` : '-', peak && peak.n ? `${peak.month.slice(0, 4)}年` : '', peak && peak.n ? `${peak.n}件` : '被害なし', '', TAG.fact)}
     </div>
+    ${funnelHtml}
     <div class="block">
       <h3>月ごとの被害</h3>
       <div class="chart">${monthChart(months)}</div>
@@ -636,10 +697,10 @@ function renderHistory(): void {
     <div class="block">
       <h3>雨の日と降らない日（1日あたりの被害）</h3>
       <ul class="bars">
-        ${cmpBar('雨の日', rainRows, dayCount.rain)}
-        ${cmpBar('降らない日', dryRows, dayCount.dry)}
+        ${cmpBar('雨の日', rainRows, cmpDays.rain)}
+        ${cmpBar('降らない日', dryRows, cmpDays.dry)}
       </ul>
-      <p class="small muted">地域・期間・罪種・時間帯の条件で、${esc(station.name)}の観測値で分けた実際の件数です${dayCount.missing ? `（観測値の欠けた ${dayCount.missing}日は外しています）` : ''}。ほかの条件（曜日や季節）をそろえた比べ方ではありません。そろえた結果は、シミュレーションの「見つかったパターン」にあります。<span class="tag fact">実績</span></p>
+      <p class="small muted">天気より前の条件（地域・年・月・曜日・時間帯・罪種・最高気温・場所・施錠）をそのままにして、${esc(station.name)}の観測値で雨の日（1mm以上）と降らない日に分けた実際の件数です${cmpDays.missing ? `（観測値の欠けた ${cmpDays.missing}日は外しています）` : ''}。ほかの条件（曜日や季節）をそろえた比べ方ではありません。そろえた結果は、シミュレーションの「見つかったパターン」にあります。<span class="tag fact">実績</span></p>
     </div>
     <div class="block">
       <h3>掛け合わせで見る被害</h3>
@@ -677,7 +738,7 @@ function renderHistory(): void {
     .filter((r) => r[1] >= 0)
     .map((r) => ({ t: r[1], d: dateOf(history.start, r[2]), b: r[3] < 0 ? -1 : Math.floor(r[3] / 6), type: typeKeys[r[4]] }));
   lastView = { risks: new Map(), order: [], incidents: focusIncidents, ids: [], mult: {}, base: {}, history: tc };
-  setNight(h.block != null && isNightBlock(h.block));
+  setNight(h.f.block.length > 0 && h.f.block.every((b) => isNightBlock(b)));
   pushMap();
 }
 
