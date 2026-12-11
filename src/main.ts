@@ -19,7 +19,7 @@ import {
 } from './model';
 import { formatExpected, rankOf } from './format';
 import { hashOf, modeFromHash, viewOf, type Mode, type View } from './view';
-import { countDays, filterByWeather, filterHistory, monthlyCounts, monthlyRain, townCounts, weekHourCounts, type DayKind, type HistoryRow } from './history';
+import { countDays, dateOf, filterByWeather, filterHistory, monthlyCounts, monthlyRain, topDays, townCounts, weekHourCounts, type DayKind, type HistoryRow } from './history';
 import { boundsOf, columnPolygon, isNightBlock, type LngLat } from './geo';
 import { addPatrolLayers, BASEMAPS, createMap, loadMachGl, pushPatrolData, styleUrl, type BasemapKind, type MachMap, type MapMouseEvent } from './map';
 
@@ -43,6 +43,7 @@ interface History {
   end: string;
   cities: string[];
   excluded: { noDate: number; outOfRange: number; noCity: number };
+  labels: { place: string[]; detail: string[]; lock: string[]; town: string[] };
   rows: HistoryRow[];
 }
 interface TestDay { date: string; precip: number | null; tmax: number | null; missing?: string[]; ctx: Record<string, number> }
@@ -115,7 +116,7 @@ const state = {
   weather: 'dry' as (typeof WEATHERS)[number]['key'],
   tmax: 22,
   basemap: (localStorage.getItem('patrol:basemap') as BasemapKind | null) ?? 'plain',
-  hist: { city: '' as string, year: null as number | null, type: null as number | null, block: null as number | null, weather: null as DayKind | null },
+  hist: { city: '' as string, year: null as number | null, type: null as number | null, block: null as number | null, weather: null as DayKind | null, focusDay: null as number | null },
 };
 
 const cityTownIds = () => towns.filter((t) => t.city === state.city).map((t) => t.id);
@@ -469,6 +470,32 @@ function weekHourChart(cells: number[][]): string {
   return `${s}</svg>`;
 }
 
+function weatherOfDay(station: WeatherData['regions'][string], day: number): string {
+  const p = station.precip[day], t = station.tmax[day];
+  const rain = p == null ? '降水 欠測' : p >= 1 ? `雨 ${p}mm` : `降らない（${p}mm）`;
+  return `${rain}・${t == null ? '最高気温 欠測' : `最高 ${t}℃`}`;
+}
+
+function dayItem(day: number, list: HistoryRow[], station: WeatherData['regions'][string], showCity: boolean): string {
+  const date = dateOf(history.start, day);
+  const L = history.labels;
+  const items = list
+    .map((r) => {
+      const town = L.town[r[8] ?? -1] ?? '';
+      const where = `${showCity ? `${esc(history.cities[r[0]]!)} ` : ''}${esc(town)}`;
+      const place = [...new Set([L.place[r[5] ?? -1], L.detail[r[6] ?? -1]])].filter((x) => x && x !== 'その他').join('・') || 'その他';
+      const lock = L.lock[r[7] ?? -1];
+      return `<li><span class="hr">${r[3] < 0 ? '時刻不明' : `${r[3]}時台`}</span><b>${esc(meta.types[r[4]]!.label)}</b><span>${where}</span><span class="muted">${esc(place)}${lock ? `・${esc(lock)}` : ''}</span></li>`;
+    })
+    .join('');
+  const open = state.hist.focusDay === day;
+  return `<details class="day" ${open ? 'open' : ''}>
+    <summary><span class="d">${date.slice(0, 4)}/${dateLabel(date)}</span><span class="n">${list.length}件</span><span class="w">${weatherOfDay(station, day)}</span></summary>
+    <button type="button" class="focus" data-focus-day="${day}" aria-pressed="${open}">${open ? '地図に表示中' : '地図で見る'}</button>
+    <ol class="incidents">${items}</ol>
+  </details>`;
+}
+
 function renderHistory(): void {
   const h = state.hist;
   renderHistoryForm();
@@ -483,6 +510,8 @@ function renderHistory(): void {
   const dayCount = countDays(station.precip, fromOff, toOff);
   const rainMonths = monthlyRain(station.precip, history.start, from, to);
   const kindName = { rain: '雨の日', dry: '降らない日' } as const;
+  const top = topDays(rows, 10);
+  if (h.focusDay != null && !top.some((d) => d.day === h.focusDay)) h.focusDay = null;
   const months = monthlyCounts(rows, history.start, from, to);
   const { cells, unknownHour } = weekHourCounts(rows, history.start);
   const tc = townCounts(rows);
@@ -527,6 +556,11 @@ function renderHistory(): void {
       )}</div>
     </div>
     <div class="block">
+      <h3>被害の多かった日（上位${top.length}日）</h3>
+      <p class="small muted">日付を押すと、その日の被害の一覧が開きます。「地図で見る」で、その日の被害を地図に赤い点で出します（位置は町丁目の代表点）。天気は${esc(station.name)}の日ごとの観測値です。<span class="tag fact">実績</span><span class="tag fact">観測値</span></p>
+      ${top.length ? `<div class="days">${top.map((d) => dayItem(d.day, d.rows, station, !h.city)).join('')}</div>` : '<p class="muted small">この条件の被害はありません。</p>'}
+    </div>
+    <div class="block">
       <h3>雨の日と降らない日（1日あたりの被害）</h3>
       <ul class="bars">
         ${cmpBar('雨の日', rainRows, dayCount.rain)}
@@ -554,13 +588,29 @@ function renderHistory(): void {
       <p class="small muted">${noPoint ? `町丁目の代表点が無い ${noPoint}件は地図と町丁目の順位に入れていません（件数とグラフには入っています）。` : ''}元のデータのうち、始まりの日が ${history.start.slice(0, 4)}年より前の ${ex.outOfRange}件と、日付の無い ${ex.noDate}件は外しています。</p>
     </div>`;
 
-  lastView = { risks: new Map(), order: [], incidents: [], ids: [], mult: {}, base: {}, history: tc };
+  const focus = top.find((d) => d.day === h.focusDay);
+  const focusIncidents: Incident[] = (focus?.rows ?? [])
+    .filter((r) => r[1] >= 0)
+    .map((r) => ({ t: r[1], d: dateOf(history.start, r[2]), b: r[3] < 0 ? -1 : Math.floor(r[3] / 6), type: typeKeys[r[4]] }));
+  lastView = { risks: new Map(), order: [], incidents: focusIncidents, ids: [], mult: {}, base: {}, history: tc };
   setNight(h.block != null && isNightBlock(h.block));
   pushMap();
 }
 
 $('results').addEventListener('click', (e) => {
   const el = e.target as HTMLElement;
+  const focusBtn = el.closest('[data-focus-day]') as HTMLElement | null;
+  if (focusBtn) {
+    const day = Number(focusBtn.dataset.focusDay);
+    state.hist.focusDay = state.hist.focusDay === day ? null : day;
+    render();
+    if (map && lastView?.incidents.length) {
+      const pts = lastView.incidents.map((x): LngLat => [townsById.get(x.t)!.lng, townsById.get(x.t)!.lat]);
+      map.fitBounds(boundsOf(pts), { padding: { top: 120, bottom: 80, left: 360, right: 420 }, maxZoom: 14, duration: 600 });
+      if (window.matchMedia('(max-width: 1023px)').matches) setTab('map');
+    }
+    return;
+  }
   const day = el.closest('[data-date]') as HTMLElement | null;
   if (day) {
     state.reviewDate = day.dataset.date!;

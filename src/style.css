@@ -159,3 +159,16 @@ details.more[open] summary { margin-bottom: 8px; }
 .bars.towns button:hover, .bars.towns button:focus-visible { background: var(--bg-sub); }
 .bars.towns button > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .block h3.sub { font-size: 12px; margin-top: 10px; color: var(--text-muted); }
+
+.days { display: grid; gap: 6px; }
+details.day { background: var(--bg-sub); border-radius: 10px; padding: 6px 10px; }
+details.day summary { cursor: pointer; display: grid; grid-template-columns: auto auto 1fr; align-items: baseline; gap: 2px 8px; font-size: 13px; }
+details.day summary .d { font-weight: 700; }
+details.day summary .n { font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; }
+details.day summary .w { font-size: 11px; color: var(--text-muted); text-align: right; }
+details.day .focus { margin: 6px 0 4px; border: 1px solid var(--accent); color: var(--accent); background: var(--bg-card); border-radius: 8px; padding: 3px 10px; font-size: 12px; font-weight: 700; }
+details.day .focus[aria-pressed='true'] { background: var(--accent); color: #fff; }
+.incidents { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+.incidents li { display: grid; grid-template-columns: 4.2em 1fr; gap: 0 6px; font-size: 12px; padding-top: 4px; border-top: 1px solid var(--bg-sub-strong); }
+.incidents li > :nth-child(n + 3) { grid-column: 2; }
+.incidents .hr { color: var(--text-muted); font-variant-numeric: tabular-nums; }

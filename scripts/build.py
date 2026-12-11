@@ -204,6 +204,9 @@ def load_incidents():
                     "date": parse_date(r["発生年月日（始期）"]),
                     "hour": parse_hour(r["発生時（始期）"]),
                     "place": r.get("発生場所", "").strip(),
+                    # 罪種によって列が無いものは None、列はあるが空のものは ""
+                    "placeDetail": (r.get("発生場所の詳細") or "").strip() if "発生場所の詳細" in r else None,
+                    "lock": (r.get("施錠関係") or "").strip() if "施錠関係" in r else None,
                     "station": r.get("管轄警察署（発生地）", "").strip(),
                 })
     return rows
@@ -555,6 +558,16 @@ def main():
     start = dt.date.fromisoformat(DATA_START)
     city_idx = {c: i for i, c in enumerate(cities)}
     history_rows = []
+    labels = {"place": [], "detail": [], "lock": [], "town": []}
+    label_idx = {k: {} for k in labels}
+
+    def label(kind, value):
+        # 列が無い罪種は ""（画面に出さない）、列はあるが空なら「不明」
+        value = "" if value is None else (value or "不明")
+        if value not in label_idx[kind]:
+            label_idx[kind][value] = len(labels[kind])
+            labels[kind].append(value)
+        return label_idx[kind][value]
     excluded = {"noDate": len(rows) - len(valid), "outOfRange": 0, "noCity": 0}
     for r in valid:
         if r["city"] not in city_idx:
@@ -570,6 +583,10 @@ def main():
             offset,
             r["hour"] if r["hour"] is not None else -1,
             type_idx[r["type"]],
+            label("place", r["place"]),
+            label("detail", r["placeDetail"]),
+            label("lock", r["lock"]),
+            label("town", r["town"]),
         ])
     history_rows.sort(key=lambda x: (x[2], x[3], x[0], x[1], x[4]))
     # 過去のデータの画面用：日ごとの天気（観測値。欠測は null）
@@ -583,7 +600,7 @@ def main():
             for r, w in weathers.items()
         },
     })
-    dump("history.json", {"start": DATA_START, "end": DATA_END, "cities": cities, "excluded": excluded, "rows": history_rows})
+    dump("history.json", {"start": DATA_START, "end": DATA_END, "cities": cities, "excluded": excluded, "labels": labels, "rows": history_rows})
 
     os.makedirs(NGSI, exist_ok=True)
     with open(os.path.join(NGSI, "crime_incidents.jsonl"), "w", encoding="utf-8") as f:
