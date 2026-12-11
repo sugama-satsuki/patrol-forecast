@@ -2,7 +2,7 @@
 
 使い方: python3 scripts/build.py
 出力:
-  docs/data/*.json        デモ画面が読むデータ
+  public/data/*.json      デモ画面が読むデータ
   data/ngsi-ld/*.jsonl    GeonicDB に入れる NGSI-LD エンティティ
 """
 
@@ -19,10 +19,11 @@ import numpy as np
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 RAW = os.path.join(ROOT, "data", "raw")
-OUT = os.path.join(ROOT, "docs", "data")
+OUT = os.path.join(ROOT, "public", "data")
 NGSI = os.path.join(ROOT, "data", "ngsi-ld")
 
-YEARS = (2024, 2025)
+YEARS = (2023, 2024, 2025)
+DATA_START = "2023-01-01"
 TYPES = [
     ("zitensyatou", "自転車盗"),
     ("ootobaitou", "オートバイ盗"),
@@ -32,16 +33,40 @@ TYPES = [
     ("zidouhanbaikinerai", "自動販売機ねらい"),
     ("hittakuri", "ひったくり"),
 ]
-CSV_BASE = "https://www.keishicho.metro.tokyo.lg.jp/about_mpd/jokyo_tokei/jokyo/hanzaihasseijyouhou.files/"
-ADDR_BASE = "https://japanese-addresses-v2.geoloniamaps.com/api/ja/"
-WEATHER_URL = (
-    "https://archive-api.open-meteo.com/v1/archive?latitude=35.69&longitude=139.69"
-    "&start_date=2024-01-01&end_date=2025-12-31"
-    "&daily=precipitation_sum,temperature_2m_max&timezone=Asia%2FTokyo"
-)
+# 沖縄県警察「犯罪発生情報のオープンデータ」。年ごとにページとファイル名の付け方が違う
+OKINAWA = "https://www.police.pref.okinawa.jp/docs/"
 
-TEST_MONTH = "2025-11"
-BACKTEST_TRAIN_END = "2025-10-31"
+
+def csv_url(year, idx, key):
+    if year == 2025:
+        return f"{OKINAWA}2026062900070/file_contents/okinawa2025{key}.csv"
+    if year == 2024:
+        return f"{OKINAWA}2025062400016/file_contents/R7_0{idx}_okinawa_2024{key}.csv"
+    return f"{OKINAWA}2024102200012/file_contents/R6_0{idx}_okinawa_2023{key}.csv"
+
+
+# CSV の並び順（R6_01〜R6_07 などの番号）
+CSV_ORDER = ["hittakuri", "syazyounerai", "buhinnerai", "zidouhanbaikinerai", "zidousyatou", "ootobaitou", "zitensyatou"]
+ADDR_BASE = "https://japanese-addresses-v2.geoloniamaps.com/api/ja/"
+WEATHER_POINTS = {
+    "hontou": {"name": "那覇", "lat": 26.21, "lng": 127.68},
+    "miyako": {"name": "宮古島", "lat": 24.80, "lng": 125.28},
+    "yaeyama": {"name": "石垣島", "lat": 24.34, "lng": 124.16},
+}
+REGION_CITIES = {
+    "miyako": {"宮古島市", "多良間村"},
+    "yaeyama": {"石垣市", "竹富町", "与那国町"},
+}
+COUNTIES = {
+    "国頭郡": {"国頭村", "大宜味村", "東村", "今帰仁村", "本部町", "恩納村", "宜野座村", "金武町", "伊江村"},
+    "中頭郡": {"読谷村", "嘉手納町", "北谷町", "北中城村", "中城村", "西原町"},
+    "島尻郡": {"伊平屋村", "伊是名村", "与那原町", "南風原町", "渡嘉敷村", "座間味村", "粟国村", "渡名喜村", "南大東村", "北大東村", "久米島町", "八重瀬町"},
+    "宮古郡": {"多良間村"},
+    "八重山郡": {"竹富町", "与那国町"},
+}
+
+TEST_MONTH = "2025-12"
+BACKTEST_TRAIN_END = "2025-11-30"
 DATA_END = "2025-12-31"
 HALF_LIFE_DAYS = float(os.environ.get("HALF_LIFE_DAYS", 365))
 SMOOTH_RADIUS_KM = float(os.environ.get("SMOOTH_RADIUS_KM", 0.6))
@@ -63,6 +88,36 @@ def parse_date(s):
     return f"{int(m[1]):04d}-{int(m[2]):02d}-{int(m[3]):02d}"
 
 
+def decode_csv(raw):
+    for enc in ("utf-8-sig", "cp932"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            pass
+    raise ValueError("文字コードを判別できません")
+
+
+def region_of(city):
+    for region, cities in REGION_CITIES.items():
+        if city in cities:
+            return region
+    return "hontou"
+
+
+def address_api_name(city):
+    for county, towns in COUNTIES.items():
+        if city in towns:
+            return county + city
+    return city
+
+
+def month_days(month):
+    y, m = map(int, month.split("-"))
+    first = dt.date(y, m, 1)
+    nxt = dt.date(y + (m == 12), m % 12 + 1, 1)
+    return list(daterange(first.isoformat(), (nxt - dt.timedelta(days=1)).isoformat()))
+
+
 def parse_hour(s):
     s = (s or "").strip()
     if not s.isdigit():
@@ -76,11 +131,19 @@ def hour_block(h):
 
 
 def split_town(name):
-    name = (name or "").translate(ZEN2HAN)
+    name = re.sub(r"[\s\u3000]", "", (name or "").translate(ZEN2HAN))
     m = re.match(r"^(.*?)(\d+)丁目$", name)
     if m:
         return m[1], int(m[2])
     return name, None
+
+
+def town_candidates(oaza):
+    """住所データの大字・町の名前として試す候補（字付き・字の後ろの小字）"""
+    out = [oaza, "字" + oaza]
+    if "字" in oaza:
+        out.append(oaza.split("字")[-1])
+    return out
 
 
 def moon_illumination(date_str):
@@ -125,29 +188,26 @@ def fetch(url, path):
 def load_incidents():
     rows = []
     for y in YEARS:
-        for key, _ in TYPES:
-            p = fetch(f"{CSV_BASE}tokyo_{y}{key}.csv", os.path.join(RAW, f"tokyo_{y}{key}.csv"))
-            with open(p, encoding="cp932") as f:
-                for r in csv.DictReader(f):
-                    rows.append({
-                        "type": key,
-                        "city": r["市区町村（発生地）"].strip(),
-                        "town": r["町丁目（発生地）"].strip(),
-                        "date": parse_date(r["発生年月日（始期）"]),
-                        "hour": parse_hour(r["発生時（始期）"]),
-                        "place": r.get("発生場所", "").strip(),
-                        "station": r.get("管轄警察署（発生地）", "").strip(),
-                    })
+        for idx, key in enumerate(CSV_ORDER, start=1):
+            p = fetch(csv_url(y, idx, key), os.path.join(RAW, f"okinawa_{y}{key}.csv"))
+            with open(p, "rb") as f:
+                text = decode_csv(f.read())
+            for r in csv.DictReader(text.splitlines()):
+                rows.append({
+                    "type": key,
+                    "city": r["市区町村（発生地）"].strip(),
+                    "town": r["町丁目（発生地）"].strip(),
+                    "date": parse_date(r["発生年月日（始期）"]),
+                    "hour": parse_hour(r["発生時（始期）"]),
+                    "place": r.get("発生場所", "").strip(),
+                    "station": r.get("管轄警察署（発生地）", "").strip(),
+                })
     return rows
 
 
-NISHITAMA = {"瑞穂町", "日の出町", "檜原村", "奥多摩町"}
-
-
 def load_city_points(city):
-    api_name = f"西多摩郡{city}" if city in NISHITAMA else city
     try:
-        p = fetch(ADDR_BASE + urllib.parse.quote(f"東京都/{api_name}.json"), os.path.join(RAW, "addr", f"{city}.json"))
+        p = fetch(ADDR_BASE + urllib.parse.quote(f"沖縄県/{address_api_name(city)}.json"), os.path.join(RAW, "addr", f"{city}.json"))
     except subprocess.CalledProcessError:
         print("住所データなし:", city)
         return {}, {}
@@ -156,17 +216,27 @@ def load_city_points(city):
     by_chome = {}
     by_oaza = {}
     for d in data:
-        oaza = d.get("oaza_cho")
-        if not oaza or "point" not in d:
+        if "point" not in d:
             continue
-        if d.get("chome_n"):
+        oaza = d.get("oaza_cho")
+        if oaza and d.get("chome_n"):
             by_chome[(oaza, d["chome_n"])] = d["point"]
-        by_oaza.setdefault(oaza, []).append(d["point"])
+        if oaza:
+            by_oaza.setdefault(oaza, []).append(d["point"])
+        if d.get("koaza"):
+            # 小字だけの行は、小字の名前でも引けるようにする（大字に代表点が無い町のため）
+            by_oaza.setdefault(d["koaza"], []).append(d["point"])
     return by_chome, {k: [sum(p[0] for p in v) / len(v), sum(p[1] for p in v) / len(v)] for k, v in by_oaza.items()}
 
 
-def load_weather():
-    p = fetch(WEATHER_URL, os.path.join(RAW, "weather.json"))
+def load_weather(region):
+    pt = WEATHER_POINTS[region]
+    url = (
+        f"https://archive-api.open-meteo.com/v1/archive?latitude={pt['lat']}&longitude={pt['lng']}"
+        f"&start_date={DATA_START}&end_date={DATA_END}"
+        "&daily=precipitation_sum,temperature_2m_max&timezone=Asia%2FTokyo"
+    )
+    p = fetch(url, os.path.join(RAW, f"weather_{region}.json"))
     with open(p, encoding="utf-8") as f:
         d = json.load(f)["daily"]
     return {t: {"precip": pr or 0.0, "tmax": tm} for t, pr, tm in zip(d["time"], d["precipitation_sum"], d["temperature_2m_max"])}
@@ -277,17 +347,17 @@ def base_rates(rows, town_ids, towns, start, end):
 # ---------- NGSI-LD ----------
 
 def ngsi_incident(i, r, town):
-    eid = f"urn:ngsi-ld:CrimeIncident:tokyo:{r['date'] or 'unknown'}:{i:06d}"
+    eid = f"urn:ngsi-ld:CrimeIncident:okinawa:{r['date'] or 'unknown'}:{i:06d}"
     e = {
         "id": eid,
         "type": "CrimeIncident",
         "crimeType": {"type": "Property", "value": dict(TYPES)[r["type"]]},
         "occurredDate": {"type": "Property", "value": r["date"]},
         "occurredHour": {"type": "Property", "value": r["hour"]},
-        "address": {"type": "Property", "value": {"addressRegion": "東京都", "addressLocality": r["city"], "streetAddress": r["town"]}},
+        "address": {"type": "Property", "value": {"addressRegion": "沖縄県", "addressLocality": r["city"], "streetAddress": r["town"]}},
         "placeCategory": {"type": "Property", "value": r["place"]},
         "policeStation": {"type": "Property", "value": r["station"]},
-        "source": {"type": "Property", "value": "警視庁 犯罪発生情報（オープンデータ）"},
+        "source": {"type": "Property", "value": "沖縄県警察 犯罪発生情報（オープンデータ）"},
     }
     if town:
         e["location"] = {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [town["lng"], town["lat"]]}}
@@ -295,16 +365,17 @@ def ngsi_incident(i, r, town):
     return e
 
 
-def ngsi_weather(date_str, w):
+def ngsi_weather(region, date_str, w):
+    pt = WEATHER_POINTS[region]
     return {
-        "id": f"urn:ngsi-ld:WeatherObserved:tokyo:{date_str}",
+        "id": f"urn:ngsi-ld:WeatherObserved:okinawa-{region}:{date_str}",
         "type": "WeatherObserved",
         "dateObserved": {"type": "Property", "value": date_str},
         "precipitation": {"type": "Property", "value": w["precip"], "unitCode": "MMT"},
         "temperatureMax": {"type": "Property", "value": w["tmax"], "unitCode": "CEL"},
         "moonIllumination": {"type": "Property", "value": round(moon_illumination(date_str), 3)},
         "source": {"type": "Property", "value": "Open-Meteo 過去気象（再解析による推定値）・月齢は計算値"},
-        "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [139.69, 35.69]}},
+        "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [pt["lng"], pt["lat"]]}},
     }
 
 
@@ -312,7 +383,9 @@ def ngsi_weather(date_str, w):
 
 def main():
     rows = load_incidents()
-    weather = load_weather()
+    weathers = {region: load_weather(region) for region in WEATHER_POINTS}
+    # 県全体の日ごとの件数の学習には、件数の多い沖縄本島（那覇）の天気を使う
+    weather = weathers["hontou"]
 
     cities = sorted({r["city"] for r in rows if r["city"]})
     towns = []
@@ -323,7 +396,8 @@ def main():
         for name in sorted({r["town"] for r in rows if r["city"] == city and r["town"]}):
             oaza, chome = split_town(name)
             pt = by_chome.get((oaza, chome)) if chome else None
-            pt = pt or by_oaza.get(oaza)
+            for cand in town_candidates(oaza):
+                pt = pt or by_oaza.get(cand)
             if not pt:
                 continue
             town_ids[(city, name)] = len(towns)
@@ -338,17 +412,18 @@ def main():
     os.makedirs(OUT, exist_ok=True)
 
     # 振り返り用：検証月の前月末までで学習
-    ctx_bt = fit_context(valid, weather, "2024-01-01", BACKTEST_TRAIN_END)
-    base_bt = base_rates(valid, town_ids, towns, "2024-01-01", BACKTEST_TRAIN_END)
+    ctx_bt = fit_context(valid, weather, DATA_START, BACKTEST_TRAIN_END)
+    base_bt = base_rates(valid, town_ids, towns, DATA_START, BACKTEST_TRAIN_END)
     # 提案用：公開されている全期間で学習
-    ctx_all = fit_context(valid, weather, "2024-01-01", DATA_END)
-    base_all = base_rates(valid, town_ids, towns, "2024-01-01", DATA_END)
+    ctx_all = fit_context(valid, weather, DATA_START, DATA_END)
+    base_all = base_rates(valid, town_ids, towns, DATA_START, DATA_END)
 
-    test_days = [d for d in daterange(f"{TEST_MONTH}-01", f"{TEST_MONTH}-30")]
-    days_out = []
-    for d in test_days:
-        f = day_features(d, weather)
-        days_out.append({"date": d, "precip": weather[d]["precip"], "tmax": weather[d]["tmax"], "ctx": {k: round(v, 5) for k, v in f.items()}})
+    days_out = {}
+    for region, w in weathers.items():
+        days_out[region] = []
+        for d in month_days(TEST_MONTH):
+            f = day_features(d, w)
+            days_out[region].append({"date": d, "precip": w[d]["precip"], "tmax": w[d]["tmax"], "ctx": {k: round(v, 5) for k, v in f.items()}})
 
     type_idx = {k: i for i, (k, _) in enumerate(TYPES)}
     test_inc = []
@@ -359,7 +434,7 @@ def main():
 
     # 実績の平均（モデルではなくデータそのもの）
     def daily_counts(pred):
-        days = list(daterange("2024-01-01", DATA_END))
+        days = list(daterange(DATA_START, DATA_END))
         c = {d: 0 for d in days}
         for r in valid:
             if r["date"] in c:
@@ -388,6 +463,8 @@ def main():
         "types": [{"key": k, "label": l} for k, l in TYPES],
         "features": FEATURES,
         "testMonth": TEST_MONTH,
+        "cityRegion": {c: region_of(c) for c in cities},
+        "weatherPoints": WEATHER_POINTS,
         "backtestTrainEnd": BACKTEST_TRAIN_END,
         "dataEnd": DATA_END,
         "incidentsTotal": len(rows),
@@ -398,9 +475,9 @@ def main():
         "observed": observed,
         "hours": hours,
         "sources": {
-            "crime": "警視庁 犯罪発生情報（年計）2024年・2025年",
+            "crime": "沖縄県警察 犯罪発生情報のオープンデータ 2023年・2024年・2025年",
             "address": "Geolonia 住所データ（アドレス・ベース・レジストリ由来）の町丁目代表点",
-            "weather": "Open-Meteo Historical Weather API（再解析による推定値・東京都心の1地点）",
+            "weather": "Open-Meteo Historical Weather API（再解析による推定値。那覇・宮古島・石垣島の3地点）",
             "moon": "計算値（朔望月 29.53 日）",
         },
     }
@@ -424,8 +501,9 @@ def main():
             tid = town_ids.get((r["city"], r["town"]))
             f.write(json.dumps(ngsi_incident(i, r, towns[tid] if tid is not None else None), ensure_ascii=False) + "\n")
     with open(os.path.join(NGSI, "weather.jsonl"), "w", encoding="utf-8") as f:
-        for d in daterange("2024-01-01", DATA_END):
-            f.write(json.dumps(ngsi_weather(d, weather[d]), ensure_ascii=False) + "\n")
+        for region, w in weathers.items():
+            for d in daterange(DATA_START, DATA_END):
+                f.write(json.dumps(ngsi_weather(region, d, w[d]), ensure_ascii=False) + "\n")
 
     print(json.dumps({k: meta[k] for k in ("incidentsTotal", "incidentsUnmatchedTown", "testMonthIncidentsAll", "testMonthIncidentsUsable")}, ensure_ascii=False))
     print("towns", len(towns))

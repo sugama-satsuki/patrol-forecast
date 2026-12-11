@@ -4,3 +4,7 @@ data/raw/
 __pycache__/
 .env
 data/ngsi-ld/
+node_modules/
+dist/
+.env.local
+.lint-passed

@@ -42,6 +42,13 @@ class SplitTown(unittest.TestCase):
     def test_two_digit_chome(self):
         self.assertEqual(build.split_town("西新宿１２丁目"), ("西新宿", 12))
 
+    def test_space_between_old_village_and_town_is_removed(self):
+        self.assertEqual(build.split_town("首里\u3000石嶺町４丁目"), ("首里石嶺町", 4))
+
+    def test_town_candidates_try_aza_prefix_and_small_aza(self):
+        self.assertEqual(build.town_candidates("平良字下里"), ["平良字下里", "字平良字下里", "下里"])
+        self.assertEqual(build.town_candidates("宇地泊"), ["宇地泊", "字宇地泊"])
+
     def test_no_chome(self):
         self.assertEqual(build.split_town("宇田川町"), ("宇田川町", None))
 
@@ -54,6 +61,41 @@ class MoonIllumination(unittest.TestCase):
     def test_known_new_moon_is_dark(self):
         # 2025-11-20 was a new moon
         self.assertLess(build.moon_illumination("2025-11-20"), 0.05)
+
+
+class ReadCsvText(unittest.TestCase):
+    def test_utf8_with_bom(self):
+        self.assertEqual(build.decode_csv("\ufeff罪名,手口\n".encode("utf-8")), "罪名,手口\n")
+
+    def test_shift_jis(self):
+        self.assertEqual(build.decode_csv("罪名,手口\n".encode("cp932")), "罪名,手口\n")
+
+
+class Region(unittest.TestCase):
+    def test_islands_use_their_own_weather(self):
+        self.assertEqual(build.region_of("石垣市"), "yaeyama")
+        self.assertEqual(build.region_of("竹富町"), "yaeyama")
+        self.assertEqual(build.region_of("宮古島市"), "miyako")
+
+    def test_main_island_uses_naha(self):
+        self.assertEqual(build.region_of("那覇市"), "hontou")
+        self.assertEqual(build.region_of("北谷町"), "hontou")
+
+
+class AddressApiName(unittest.TestCase):
+    def test_towns_and_villages_get_their_county(self):
+        self.assertEqual(build.address_api_name("北谷町"), "中頭郡北谷町")
+        self.assertEqual(build.address_api_name("竹富町"), "八重山郡竹富町")
+
+    def test_cities_stay_as_is(self):
+        self.assertEqual(build.address_api_name("那覇市"), "那覇市")
+
+
+class MonthDays(unittest.TestCase):
+    def test_december_has_31_days(self):
+        days = build.month_days("2025-12")
+        self.assertEqual(len(days), 31)
+        self.assertEqual(days[-1], "2025-12-31")
 
 
 class PoissonFit(unittest.TestCase):
