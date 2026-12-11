@@ -18,6 +18,7 @@ import {
   type TypeCoef,
 } from './model';
 import { formatExpected, rankOf } from './format';
+import { hashOf, modeFromHash, viewOf, type Mode, type View } from './view';
 import { filterHistory, monthlyCounts, townCounts, weekHourCounts, type HistoryRow } from './history';
 import { boundsOf, columnPolygon, isNightBlock, type LngLat } from './geo';
 import { addPatrolLayers, BASEMAPS, createMap, loadMachGl, pushPatrolData, styleUrl, type BasemapKind, type MachMap, type MapMouseEvent } from './map';
@@ -89,14 +90,14 @@ const cities = Object.entries(meta.cityTestCounts)
 const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
 
 // ---------- 状態 ----------
-type Mode = 'review' | 'plan' | 'history';
 const histYears = Array.from(
   { length: Number(history.end.slice(0, 4)) - Number(history.start.slice(0, 4)) + 1 },
   (_, i) => Number(history.start.slice(0, 4)) + i,
 );
 
 const state = {
-  mode: 'review' as Mode,
+  mode: modeFromHash(location.hash, 'review'),
+  lastPatrol: 'review' as Exclude<Mode, 'history'>,
   city: cities[0]?.[0] ?? '那覇市',
   k: 10,
   block: 3,
@@ -130,22 +131,50 @@ function seg(name: string, items: Array<{ v: string; label: string }>, cur: stri
     .join('')}</div>`;
 }
 
-const MODES: Array<{ v: Mode; label: string }> = [
-  { v: 'review', label: '振り返り' },
+const VIEWS: Array<{ v: View; label: string }> = [
+  { v: 'data', label: '過去のデータ' },
+  { v: 'patrol', label: 'シミュレーション' },
+];
+const PATROL_MODES: Array<{ v: Mode; label: string }> = [
+  { v: 'review', label: '先月の振り返り' },
   { v: 'plan', label: '今日の提案' },
-  { v: 'history', label: '過去の記録' },
 ];
 const modeHint: Record<Mode, string> = {
   review: `${monthLabel}（公開されている最新の月）の実際の被害と照らし合わせます。`,
   plan: '日付・時間帯・天気を選ぶと、巡回先と順番を提案します。',
   history: `${history.start.slice(0, 4)}〜${history.end.slice(0, 4)}年の実際の被害を、そのまま地図と表にします。予測は入っていません。`,
 };
-const modeField = () => `
+const modeField = () =>
+  state.mode === 'history'
+    ? `<p class="field-hint lead">${modeHint.history}</p>`
+    : `
     <div class="field">
       <div class="field-label">見る</div>
-      ${seg('mode', MODES, state.mode)}
+      ${seg('mode', PATROL_MODES, state.mode)}
       <p class="field-hint">${modeHint[state.mode]}</p>
     </div>`;
+
+function setMode(mode: Mode): void {
+  if (mode === state.mode) return;
+  state.mode = mode;
+  if (mode !== 'history') state.lastPatrol = mode;
+  if (location.hash !== hashOf(mode)) window.history.replaceState(null, '', hashOf(mode));
+  renderViews();
+  $('patterns').hidden = mode === 'history';
+  render();
+  fitCity();
+}
+
+function renderViews(): void {
+  $('views').innerHTML = VIEWS.map((x) => `<button type="button" data-view="${x.v}" aria-pressed="${viewOf(state.mode) === x.v}">${x.label}</button>`).join('');
+  $('views').title = '過去のデータの可視化と、パトロールのシミュレーションを切りかえます';
+}
+$('views').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest('[data-view]') as HTMLElement | null;
+  if (!b) return;
+  setMode(b.dataset.view === 'data' ? 'history' : state.lastPatrol);
+});
+window.addEventListener('hashchange', () => setMode(modeFromHash(location.hash, state.mode)));
 
 function renderHistoryForm(): void {
   const h = state.hist;
@@ -224,13 +253,8 @@ $('form').addEventListener('click', (e) => {
   const v = btn.dataset.v!;
   switch (group.dataset.seg) {
     case 'mode':
-      if (state.mode !== v) {
-        state.mode = v as Mode;
-        render();
-        fitCity();
-        return;
-      }
-      break;
+      setMode(v as Mode);
+      return;
     case 'year': state.hist.year = v ? Number(v) : null; break;
     case 'hblock': state.hist.block = v ? Number(v) : null; break;
     case 'k': state.k = Number(v); break;
@@ -677,6 +701,12 @@ document.querySelector('.tabbar')!.addEventListener('click', (e) => {
 });
 
 // ---------- はじめ ----------
+if (state.mode !== 'history') state.lastPatrol = state.mode;
+renderViews();
+// 左右のパネルを、題のカードの実際の高さのすぐ下から始める
+const titleCard = document.querySelector('.card.title') as HTMLElement;
+new ResizeObserver(() => document.body.style.setProperty('--title-h', `${titleCard.offsetHeight}px`)).observe(titleCard);
+$('patterns').hidden = state.mode === 'history';
 renderBasemapNav();
 renderPatterns();
 renderAbout();

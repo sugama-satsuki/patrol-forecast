@@ -61,8 +61,12 @@ body.dark #map { background: #10161d; }
 .facts div { background: var(--bg-sub); border-radius: 8px; padding: 4px 7px; }
 .facts dt { font-size: 11px; color: var(--text-muted); }
 .facts dd { font-weight: 700; white-space: nowrap; }
+.views { margin: 8px 0 6px; }
+.views button { font-size: 13px; padding: 6px 2px; white-space: nowrap; }
+.views button[aria-pressed='true'] { color: var(--accent); }
+.field-hint.lead { margin: 0 0 4px; font-size: 13px; }
 
-.panel { top: calc(var(--gap) + 140px); bottom: var(--gap); width: 300px; padding: 14px 16px; overflow-y: auto; }
+.panel { top: calc(var(--gap) * 2 + var(--title-h, 170px)); bottom: var(--gap); width: 300px; padding: 14px 16px; overflow-y: auto; }
 .panel.left { left: var(--gap); }
 .panel.right { right: var(--gap); top: var(--gap); width: 360px; }
 .panel h2 { font-size: 15px; margin-bottom: 10px; }
@@ -138,7 +142,7 @@ details.more[open] summary { margin-bottom: 8px; }
   .title { width: auto; right: var(--gap); padding: 10px 14px; }
   .title .place { font-size: 17px; }
   .basemap { top: auto; bottom: calc(64px + var(--gap)); }
-  .panel, .panel.right { top: calc(var(--gap) + 118px); left: var(--gap); right: var(--gap); width: auto; bottom: calc(56px + var(--gap)); }
+  .panel, .panel.right { top: calc(var(--gap) * 2 + var(--title-h, 150px)); left: var(--gap); right: var(--gap); width: auto; bottom: calc(56px + var(--gap)); }
   body:not([data-tab='conditions']) .panel.left { display: none; }
   body:not([data-tab='results']) .panel.right { display: none; }
   body:not([data-tab='map']) .basemap { display: none; }
