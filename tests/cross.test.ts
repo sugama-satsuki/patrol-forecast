@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { crossTab, DIMENSIONS, type CrossContext, type HistoryRow } from '../src/history';
+import { crossTab, DIMENSIONS, heatBin, heatBins, type CrossContext, type HistoryRow } from '../src/history';
 
 // 2023-01-01（日）から 4日：降らない 0mm・雨 5mm・大雨 20mm・欠測
 const ctx: CrossContext = {
@@ -35,10 +35,20 @@ describe('掛け合わせの表：数え方', () => {
     expect(t.cells).toEqual([[1, 0], [1, 1], [1, 0]]);
     expect(t.excluded).toEqual({ unknownHour: 0, missingWeather: 1 });
   });
-  test('最高気温は 20℃未満・20〜25℃・25〜30℃・30℃以上に分ける', () => {
+  test('最高気温は、区切りの値がどちらに入るか分かる名前で 4 つに分け、横に置くと低い→高いの順に並べる', () => {
+    const t = crossTab(rows, ctx, 'type', 'temp', 'count');
+    expect(t.colLabels).toEqual(['20℃未満', '20〜24.9℃', '25〜29.9℃', '30℃以上']);
+    expect(t.cells[0]! .map((n, j) => n + t.cells[1]![j]!)).toEqual([1, 2, 0, 1]);
+  });
+  test('最高気温を縦に置くと、高い気温を上にする', () => {
     const t = crossTab(rows, ctx, 'temp', 'type', 'count');
-    expect(t.rowLabels).toEqual(['20℃未満', '20〜25℃', '25〜30℃', '30℃以上']);
-    expect(t.cells.map((r) => r[0]! + r[1]!)).toEqual([1, 2, 0, 1]);
+    expect(t.rowLabels).toEqual(['30℃以上', '25〜29.9℃', '20〜24.9℃', '20℃未満']);
+    expect(t.cells.map((r) => r[0]! + r[1]!)).toEqual([1, 0, 2, 1]);
+    expect(t.days.map((r) => r[0])).toEqual([1, 0, 1, 1]);
+  });
+  test('ちょうど 25℃ の日は「25〜29.9℃」に入る', () => {
+    const t = crossTab([[0, 1, 0, 9, 0]], { ...ctx, tmax: [25, null, null, null] }, 'type', 'temp', 'count');
+    expect(t.cells[0]).toEqual([0, 0, 1, 0]);
   });
 });
 
@@ -67,5 +77,26 @@ describe('掛け合わせの表：1日あたり', () => {
 describe('掛け合わせの表：選べる項目', () => {
   test('曜日・時刻・時間帯・月・年・天気・最高気温・罪種を選べる', () => {
     expect(DIMENSIONS.map((d) => d.key)).toEqual(['dow', 'hour', 'block', 'month', 'year', 'weather', 'temp', 'type']);
+  });
+});
+
+describe('掛け合わせの表：色の区切り（凡例）', () => {
+  test('件数は、色ごとに何件から何件までかを整数で出す（0件は色なし）', () => {
+    expect(heatBins(653, 'count')).toEqual([
+      { bin: 0, label: '1〜163件' },
+      { bin: 1, label: '164〜326件' },
+      { bin: 2, label: '327〜489件' },
+      { bin: 3, label: '490〜653件' },
+    ]);
+  });
+  test('件数が少なくて区切れない色は出さない', () => {
+    expect(heatBins(2, 'count')).toEqual([{ bin: 1, label: '1件' }, { bin: 3, label: '2件' }]);
+  });
+  test('1日あたりは、色ごとの上の値を出す', () => {
+    expect(heatBins(4.2, 'perDay').map((b) => b.label)).toEqual(['〜1.05件', '〜2.10件', '〜3.15件', '〜4.20件']);
+  });
+  test('マスの色は凡例の区切りと同じ（区切りの値は下の色に入る）', () => {
+    expect([1, 163, 164, 326, 327, 490, 653].map((v) => heatBin(v, 653))).toEqual([0, 0, 1, 1, 2, 3, 3]);
+    expect(heatBin(0, 653)).toBe(-1);
   });
 });

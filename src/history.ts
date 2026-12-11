@@ -129,6 +129,8 @@ interface Dim {
   name: string;
   /** 日で決まる項目か（1日あたりの日数の数え方に使う） */
   perDay: boolean;
+  /** 縦に置くときは大きい値を上にする */
+  highOnTop?: boolean;
   labels: (c: CrossContext) => string[];
   /** その日の値（日で決まる項目）。分からなければ null */
   ofDay?: (day: number, c: CrossContext) => number | null;
@@ -149,7 +151,7 @@ export const DIMENSIONS: Dim[] = [
     ofDay: (d, c) => { const p = c.precip[d]; return p == null ? null : p >= 10 ? 2 : p >= 1 ? 1 : 0; },
   },
   {
-    key: 'temp', name: '最高気温', perDay: true, labels: () => ['20℃未満', '20〜25℃', '25〜30℃', '30℃以上'],
+    key: 'temp', name: '最高気温', perDay: true, highOnTop: true, labels: () => ['20℃未満', '20〜24.9℃', '25〜29.9℃', '30℃以上'],
     ofDay: (d, c) => { const t = c.tmax[d]; return t == null ? null : t >= 30 ? 3 : t >= 25 ? 2 : t >= 20 ? 1 : 0; },
   },
   { key: 'type', name: '罪種', perDay: false, labels: (c) => c.types, ofRow: (r) => r[4] },
@@ -199,5 +201,35 @@ export function crossTab(rows: HistoryRow[], c: CrossContext, rowKey: DimKey, co
     }
   }
   const cells = mode === 'count' ? counts : counts.map((row, i) => row.map((n, j) => (days[i]![j]! ? n / days[i]![j]! : 0)));
+  if (R.highOnTop) {
+    rowLabels.reverse();
+    cells.reverse();
+    days.reverse();
+  }
   return { rowLabels, colLabels, cells, days, excluded };
+}
+
+export const HEAT_BINS = 4;
+
+/** マスの色の段（0〜3）。0件は -1。段 k は最大値を 4 つに分けた (k/4, (k+1)/4] の範囲 */
+export function heatBin(v: number, max: number): number {
+  if (v <= 0 || max <= 0) return -1;
+  return Math.min(HEAT_BINS - 1, Math.ceil((v / max) * HEAT_BINS) - 1);
+}
+
+/** 凡例に出す、色の段ごとの範囲。件数は整数の範囲、1日あたりは段の上の値。入る値の無い段は出さない */
+export function heatBins(max: number, mode: 'count' | 'perDay'): Array<{ bin: number; label: string }> {
+  const out: Array<{ bin: number; label: string }> = [];
+  const n = (v: number) => v.toLocaleString('ja-JP');
+  for (let k = 0; k < HEAT_BINS; k++) {
+    if (mode === 'perDay') {
+      out.push({ bin: k, label: `〜${(((k + 1) * max) / HEAT_BINS).toFixed(2)}件` });
+      continue;
+    }
+    const lo = Math.floor((k * max) / HEAT_BINS) + 1;
+    const hi = k === HEAT_BINS - 1 ? max : Math.floor(((k + 1) * max) / HEAT_BINS);
+    if (lo > hi) continue;
+    out.push({ bin: k, label: lo === hi ? `${n(lo)}件` : `${n(lo)}〜${n(hi)}件` });
+  }
+  return out;
 }

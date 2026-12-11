@@ -20,7 +20,7 @@ import {
 import { formatExpected, rankOf } from './format';
 import { fetchAllEntities, getToken, incidentsToHistory, INCIDENT_ATTRS, testMonthIncidents, WEATHER_ATTRS, weatherToSeries, type HistoryData } from './geonicdb';
 import { hashOf, modeFromHash, viewOf, type Mode, type View } from './view';
-import { countDays, dateOf, filterByWeather, filterHistory, monthlyCounts, monthlyRain, topDays, townCounts, crossTab, dayKind, DIMENSIONS, type CrossTable, type DayKind, type DimKey, type HistoryRow } from './history';
+import { countDays, dateOf, filterByWeather, filterHistory, monthlyCounts, monthlyRain, topDays, townCounts, crossTab, dayKind, DIMENSIONS, heatBin, heatBins, type CrossTable, type DayKind, type DimKey, type HistoryRow } from './history';
 import { boundsOf, columnPolygon, isNightBlock, type LngLat } from './geo';
 import { addPatrolLayers, BASEMAPS, createMap, loadMachGl, pushPatrolData, styleUrl, type BasemapKind, type MachMap, type MapMouseEvent } from './map';
 
@@ -470,7 +470,7 @@ function render(): void {
 
 // ---------- 過去の記録 ----------
 const HEAT = ['#cce3fd', '#6aabf1', '#2370cd', '#0e3d7e'];
-const heatColor = (v: number, max: number) => (v === 0 ? 'var(--bg-sub-strong)' : HEAT[Math.min(HEAT.length - 1, Math.floor((v / max) * HEAT.length))]!);
+const heatColor = (v: number, max: number) => { const k = heatBin(v, max); return k < 0 ? 'var(--bg-sub-strong)' : HEAT[k]!; };
 
 const histStation = () => {
   const region = state.hist.city ? meta.cityRegion[state.hist.city] ?? 'hontou' : 'hontou';
@@ -585,7 +585,8 @@ function renderHistory(): void {
   const crossCounts = crossTab(rows, crossCtx, h.crossRow, h.crossCol, 'count');
   const cross = h.crossMode === 'count' ? crossCounts : crossTab(rows, crossCtx, h.crossRow, h.crossCol, 'perDay');
   const crossMax = Math.max(...cross.cells.flat(), 0);
-  const usesWeather = [h.crossRow, h.crossCol].some((k) => k === 'weather' || k === 'temp');
+  const uses = (k: DimKey) => h.crossRow === k || h.crossCol === k;
+  const usesWeather = uses('weather') || uses('temp');
   const tc = townCounts(rows);
   const days = (Date.parse(`${to}-01T00:00:00Z`) - Date.parse(`${from}-01T00:00:00Z`)) / 86400000 + new Date(Date.UTC(Number(to.slice(0, 4)), Number(to.slice(5)), 0)).getUTCDate();
   const noPoint = rows.filter((r) => r[1] < 0).length;
@@ -644,11 +645,15 @@ function renderHistory(): void {
       <h3>掛け合わせで見る被害</h3>
       <div class="cross-picks">${dimOptions('cross-row', h.crossRow, '縦')}<button type="button" class="swap" id="cross-swap" aria-label="縦と横を入れ替える">⇄</button>${dimOptions('cross-col', h.crossCol, '横')}</div>
       <div class="segmented cross-mode" role="group" data-cross-mode>${(['count', 'perDay'] as const).map((m) => `<button type="button" data-v="${m}" aria-pressed="${h.crossMode === m}">${m === 'count' ? '件数' : '1日あたり'}</button>`).join('')}</div>
-      <div class="legend"><span>少ない</span>${HEAT.map((c) => `<i class="sw" style="background:${c}"></i>`).join('')}<span>多い（1マスの最大 ${fmtCell(crossMax, h.crossMode)}件${h.crossMode === 'perDay' ? '／日' : ''}）</span></div>
+      <p class="legend-title">マスの色＝${h.crossMode === 'perDay' ? '1日あたりの被害の件数' : '被害の件数'}（濃いほど多い）</p>
+      <div class="legend heat-legend"><span><i class="sw" style="background:var(--bg-sub-strong)"></i>0件</span>${heatBins(crossMax, h.crossMode).map((b) => `<span><i class="sw" style="background:${HEAT[b.bin]}"></i>${b.label}</span>`).join('')}</div>
       <div class="chart">${crossChart(cross, crossCounts, h.crossMode)}</div>
       <p class="small muted">${[
-        h.crossMode === 'perDay' ? '1日あたりは、マスの件数をその条件の日数で割った値です（雨の日は晴れの日より少ないので、件数だけでは比べられません）。' : '件数は、日数の違い（雨の日は少ないなど）をそろえていません。比べるときは「1日あたり」にしてください。',
-        usesWeather ? `天気と最高気温は${esc(station.name)}の観測値（気象庁）で、降らない＝1mm未満・雨＝1〜10mm・大雨＝10mm以上です。` : '',
+        h.crossMode === 'perDay'
+          ? '1日あたりは、マスの件数を、その条件に当たる日数で割った値です。'
+          : `件数は、条件ごとの日数の違い${usesWeather ? `（${uses('weather') ? '雨の日は降らない日より少ない' : '30℃以上の日は夏だけ'}など）` : ''}をそろえていません。比べるときは「1日あたり」にしてください。`,
+        uses('weather') ? `天気は、${esc(station.name)}の1日の雨の量（気象庁の観測値）で、降らない＝1mm未満・雨＝1mm以上10mm未満・大雨＝10mm以上の日です。` : '',
+        uses('temp') ? `最高気温は、その日の${esc(station.name)}の観測値（気象庁）です。` : '',
         cross.excluded.unknownHour ? `発生時刻の分からない ${fmt.format(cross.excluded.unknownHour)}件は入れていません。` : '',
         cross.excluded.missingWeather ? `観測値の欠けた日の ${fmt.format(cross.excluded.missingWeather)}件は入れていません。` : '',
       ].join('')}<span class="tag fact">実績</span>${usesWeather ? '<span class="tag fact">観測値</span>' : ''}</p>
