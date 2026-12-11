@@ -495,6 +495,29 @@ def main():
     dump("test_days.json", days_out)
     dump("test_incidents.json", test_inc)
 
+    # 過去の記録：日付を読めた全件（実績）。場所の代表点が無いものは町丁目を -1 にする
+    start = dt.date.fromisoformat(DATA_START)
+    city_idx = {c: i for i, c in enumerate(cities)}
+    history_rows = []
+    excluded = {"noDate": len(rows) - len(valid), "outOfRange": 0, "noCity": 0}
+    for r in valid:
+        if r["city"] not in city_idx:
+            excluded["noCity"] += 1
+            continue
+        offset = (dt.date.fromisoformat(r["date"]) - start).days
+        if offset < 0 or r["date"] > DATA_END:
+            excluded["outOfRange"] += 1
+            continue
+        history_rows.append([
+            city_idx[r["city"]],
+            town_ids.get((r["city"], r["town"]), -1),
+            offset,
+            r["hour"] if r["hour"] is not None else -1,
+            type_idx[r["type"]],
+        ])
+    history_rows.sort(key=lambda x: (x[2], x[3], x[0], x[1], x[4]))
+    dump("history.json", {"start": DATA_START, "end": DATA_END, "cities": cities, "excluded": excluded, "rows": history_rows})
+
     os.makedirs(NGSI, exist_ok=True)
     with open(os.path.join(NGSI, "crime_incidents.jsonl"), "w", encoding="utf-8") as f:
         for i, r in enumerate(rows):

@@ -17,6 +17,7 @@ import {
   type Town,
   type TypeCoef,
 } from './model';
+import { filterHistory, monthlyCounts, townCounts, weekHourCounts, type HistoryRow } from './history';
 import { boundsOf, columnPolygon, isNightBlock, type LngLat } from './geo';
 import { addPatrolLayers, BASEMAPS, createMap, loadMachGl, pushPatrolData, styleUrl, type BasemapKind, type MachMap, type MapMouseEvent } from './map';
 
@@ -33,6 +34,13 @@ interface Meta {
   cityTestCounts: Record<string, number>;
   observed: Record<string, { days: number; avg: number }>;
   sources: Record<string, string>;
+}
+interface History {
+  start: string;
+  end: string;
+  cities: string[];
+  excluded: { noDate: number; outOfRange: number; noCity: number };
+  rows: HistoryRow[];
 }
 interface TestDay { date: string; precip: number; tmax: number; ctx: Record<string, number> }
 
@@ -53,7 +61,7 @@ const load = <T>(f: string): Promise<T> => fetch(`${import.meta.env.BASE_URL}dat
   if (!r.ok) throw new Error(`${f} を読めませんでした`);
   return r.json() as Promise<T>;
 });
-const [meta, towns, ctxBt, ctxAll, baseBt, baseAll, testDays, testInc] = await Promise.all([
+const [meta, towns, ctxBt, ctxAll, baseBt, baseAll, testDays, testInc, history] = await Promise.all([
   load<Meta>('meta.json'),
   load<Town[]>('towns.json'),
   load<Record<string, TypeCoef>>('context_backtest.json'),
@@ -62,6 +70,7 @@ const [meta, towns, ctxBt, ctxAll, baseBt, baseAll, testDays, testInc] = await P
   load<Base>('base_all.json'),
   load<Record<string, TestDay[]>>('test_days.json'),
   load<Array<[number, number, number, number]>>('test_incidents.json'),
+  load<History>('history.json'),
 ]);
 
 const typeKeys = meta.types.map((t) => t.key);
@@ -79,8 +88,14 @@ const cities = Object.entries(meta.cityTestCounts)
 const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
 
 // ---------- 状態 ----------
+type Mode = 'review' | 'plan' | 'history';
+const histYears = Array.from(
+  { length: Number(history.end.slice(0, 4)) - Number(history.start.slice(0, 4)) + 1 },
+  (_, i) => Number(history.start.slice(0, 4)) + i,
+);
+
 const state = {
-  mode: 'review' as 'review' | 'plan',
+  mode: 'review' as Mode,
   city: cities[0]?.[0] ?? '那覇市',
   k: 10,
   block: 3,
@@ -90,6 +105,7 @@ const state = {
   weather: 'dry' as (typeof WEATHERS)[number]['key'],
   tmax: 22,
   basemap: (localStorage.getItem('patrol:basemap') as BasemapKind | null) ?? 'plain',
+  hist: { city: '' as string, year: null as number | null, type: null as number | null, block: null as number | null },
 };
 
 const cityTownIds = () => towns.filter((t) => t.city === state.city).map((t) => t.id);
@@ -113,6 +129,53 @@ function seg(name: string, items: Array<{ v: string; label: string }>, cur: stri
     .join('')}</div>`;
 }
 
+const MODES: Array<{ v: Mode; label: string }> = [
+  { v: 'review', label: '振り返り' },
+  { v: 'plan', label: '今日の提案' },
+  { v: 'history', label: '過去の記録' },
+];
+const modeHint: Record<Mode, string> = {
+  review: `${monthLabel}（公開されている最新の月）の実際の被害と照らし合わせます。`,
+  plan: '日付・時間帯・天気を選ぶと、巡回先と順番を提案します。',
+  history: `${history.start.slice(0, 4)}〜${history.end.slice(0, 4)}年の実際の被害を、そのまま地図と表にします。予測は入っていません。`,
+};
+const modeField = () => `
+    <div class="field">
+      <div class="field-label">見る</div>
+      ${seg('mode', MODES, state.mode)}
+      <p class="field-hint">${modeHint[state.mode]}</p>
+    </div>`;
+
+function renderHistoryForm(): void {
+  const h = state.hist;
+  const histCities = history.cities
+    .map((c, i) => [c, history.rows.filter((r) => r[0] === i).length] as const)
+    .sort((a, b) => b[1] - a[1]);
+  $('form').innerHTML = `
+    ${modeField()}
+    <div class="field">
+      <label class="field-label" for="hist-city">地域</label>
+      <select id="hist-city"><option value="">沖縄県全体（${fmt.format(history.rows.length)}件）</option>${histCities
+        .map(([c, n]) => `<option value="${esc(c)}" ${c === h.city ? 'selected' : ''}>${esc(c)}（${fmt.format(n)}件）</option>`)
+        .join('')}</select>
+    </div>
+    <div class="field">
+      <div class="field-label">期間</div>
+      ${seg('year', [{ v: '', label: '3年分' }, ...histYears.map((y) => ({ v: String(y), label: `${y}年` }))], h.year == null ? '' : String(h.year))}
+    </div>
+    <div class="field">
+      <label class="field-label" for="hist-type">罪種</label>
+      <select id="hist-type"><option value="">すべて</option>${meta.types
+        .map((t, i) => `<option value="${i}" ${h.type === i ? 'selected' : ''}>${esc(t.label)}</option>`)
+        .join('')}</select>
+    </div>
+    <div class="field">
+      <div class="field-label">時間帯</div>
+      ${seg('hblock', [{ v: '', label: 'すべて' }, ...BLOCKS.map((b, i) => ({ v: String(i), label: b }))], h.block == null ? '' : String(h.block), 'wrap')}
+      <p class="field-hint">時間帯で絞ると、発生時刻の分からない被害は外れます。</p>
+    </div>`;
+}
+
 function renderForm(evalRes: ReturnType<typeof evaluateMonth>): void {
   const days = regionDays();
   const reviewOptions = days
@@ -123,11 +186,7 @@ function renderForm(evalRes: ReturnType<typeof evaluateMonth>): void {
     .join('');
   const illum = moonIllumination(state.mode === 'review' ? state.reviewDate : state.planDate);
   $('form').innerHTML = `
-    <div class="field">
-      <div class="field-label">見る</div>
-      ${seg('mode', [{ v: 'review', label: '先月の振り返り' }, { v: 'plan', label: '今日の提案' }], state.mode)}
-      <p class="field-hint">${state.mode === 'review' ? `${monthLabel}（公開されている最新の月）の実際の被害と照らし合わせます。` : '日付・時間帯・天気を選ぶと、巡回先と順番を提案します。'}</p>
-    </div>
+    ${modeField()}
     <div class="field">
       <label class="field-label" for="city">地域</label>
       <select id="city">${cities.map(([c, n]) => `<option value="${esc(c)}" ${c === state.city ? 'selected' : ''}>${esc(c)}（${Number(tm)}月 ${n}件）</option>`).join('')}</select>
@@ -163,7 +222,16 @@ $('form').addEventListener('click', (e) => {
   if (!btn || !group) return;
   const v = btn.dataset.v!;
   switch (group.dataset.seg) {
-    case 'mode': state.mode = v as 'review' | 'plan'; break;
+    case 'mode':
+      if (state.mode !== v) {
+        state.mode = v as Mode;
+        render();
+        fitCity();
+        return;
+      }
+      break;
+    case 'year': state.hist.year = v ? Number(v) : null; break;
+    case 'hblock': state.hist.block = v ? Number(v) : null; break;
     case 'k': state.k = Number(v); break;
     case 'block': state.block = Number(v); break;
     case 'weather': state.weather = v as typeof state.weather; break;
@@ -174,6 +242,8 @@ $('form').addEventListener('change', (e) => {
   const el = e.target as HTMLInputElement;
   if (el.id === 'city') { state.city = el.value; state.reviewDate = ''; fitCity(); }
   if (el.id === 'review-date') state.reviewDate = el.value;
+  if (el.id === 'hist-city') { state.hist.city = el.value; render(); fitCity(); return; }
+  if (el.id === 'hist-type') state.hist.type = el.value === '' ? null : Number(el.value);
   if (el.id === 'plan-date' && el.value) state.planDate = el.value;
   render();
 });
@@ -222,10 +292,14 @@ function dailyChart(daily: Array<{ date: string; actual: number; model: number }
   return `${s}</svg>`;
 }
 
-interface MapView { risks: Map<number, number>; order: number[]; incidents: Incident[]; ids: number[]; mult: Multipliers; base: Base }
+interface MapView { risks: Map<number, number>; order: number[]; incidents: Incident[]; ids: number[]; mult: Multipliers; base: Base; history?: Array<{ town: number; n: number }> }
 let lastView: MapView | null = null;
 
 function render(): void {
+  if (state.mode === 'history') {
+    renderHistory();
+    return;
+  }
   const ids = cityTownIds();
   const days = regionDays().map((d) => ({ ...d, mult: contextMultipliers(coefsBt, d.ctx) }));
   const ev = evaluateMonth({ base: baseBt, days, incidents, townIds: ids, k: state.k, fixedTop: fixedTopFor(ids) });
@@ -300,6 +374,106 @@ function render(): void {
   $('results-body').innerHTML = html;
   lastView = view;
   setNight(isNightBlock(state.block));
+  pushMap();
+}
+
+// ---------- 過去の記録 ----------
+const HEAT = ['#cce3fd', '#6aabf1', '#2370cd', '#0e3d7e'];
+const heatColor = (v: number, max: number) => (v === 0 ? 'var(--bg-sub-strong)' : HEAT[Math.min(HEAT.length - 1, Math.floor((v / max) * HEAT.length))]!);
+
+function monthChart(months: Array<{ month: string; n: number }>): string {
+  const W = 330, H = 130, pl = 26, pr = 6, pt = 8, pb = 18;
+  const step = Math.max(1, Math.ceil(Math.max(...months.map((m) => m.n), 1) / 3));
+  const top = step * 3;
+  const bw = (W - pl - pr) / months.length;
+  const y = (v: number) => H - pb - ((H - pb - pt) * v) / top;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="月ごとの被害の件数">`;
+  for (let i = 0; i <= 3; i++) s += `<line x1="${pl}" x2="${W - pr}" y1="${y(step * i)}" y2="${y(step * i)}" stroke="var(--bg-sub-strong)"/><text x="${pl - 4}" y="${y(step * i) + 3}" text-anchor="end">${step * i}</text>`;
+  months.forEach((m, i) => {
+    const x = pl + i * bw + 1, w = Math.max(1, bw - 2);
+    if (m.n > 0) s += `<rect x="${x}" y="${y(m.n)}" width="${w}" height="${y(0) - y(m.n)}" rx="2" fill="var(--accent)"/>`;
+    if (m.month.endsWith('-01')) s += `<text x="${x}" y="${H - 5}">${m.month.slice(0, 4)}年</text>`;
+    s += `<rect x="${pl + i * bw}" y="0" width="${bw}" height="${H}" fill="transparent" data-tip="${m.month.slice(0, 4)}年${Number(m.month.slice(5))}月：${m.n}件（実績）"/>`;
+  });
+  return `${s}</svg>`;
+}
+
+function weekHourChart(cells: number[][]): string {
+  const W = 330, pl = 20, pr = 4, pt = 4, ch = 14, pb = 16;
+  const H = pt + ch * 7 + pb;
+  const cw = (W - pl - pr) / 24;
+  const max = Math.max(...cells.flat(), 1);
+  // 月曜はじまりで並べる
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="曜日と時刻ごとの被害の件数">`;
+  order.forEach((dow, row) => {
+    const yy = pt + row * ch;
+    s += `<text x="${pl - 5}" y="${yy + ch - 4}" text-anchor="end">${DOW[dow]}</text>`;
+    for (let h = 0; h < 24; h++) {
+      const v = cells[dow]![h]!;
+      s += `<rect x="${pl + h * cw + 0.5}" y="${yy + 0.5}" width="${cw - 1}" height="${ch - 1}" rx="2" fill="${heatColor(v, max)}" data-tip="${DOW[dow]}曜 ${h}時台：${v}件（実績）"/>`;
+    }
+  });
+  for (const h of [0, 6, 12, 18]) s += `<text x="${pl + h * cw}" y="${H - 4}">${h}時</text>`;
+  return `${s}</svg>`;
+}
+
+function renderHistory(): void {
+  const h = state.hist;
+  renderHistoryForm();
+  const cityIdx = h.city ? history.cities.indexOf(h.city) : null;
+  const rows = filterHistory(history.rows, history.start, { city: cityIdx, year: h.year, type: h.type, block: h.block });
+  const from = h.year ? `${h.year}-01` : history.start.slice(0, 7);
+  const to = h.year ? `${h.year}-12` : history.end.slice(0, 7);
+  const months = monthlyCounts(rows, history.start, from, to);
+  const { cells, unknownHour } = weekHourCounts(rows, history.start);
+  const tc = townCounts(rows);
+  const days = (Date.parse(`${to}-01T00:00:00Z`) - Date.parse(`${from}-01T00:00:00Z`)) / 86400000 + new Date(Date.UTC(Number(to.slice(0, 4)), Number(to.slice(5)), 0)).getUTCDate();
+  const noPoint = rows.filter((r) => r[1] < 0).length;
+  const peak = [...months].sort((a, b) => b.n - a.n)[0];
+  const place = h.city || '沖縄県全体';
+  const period = h.year ? `${h.year}年` : `${history.start.slice(0, 4)}〜${history.end.slice(0, 4)}年`;
+  const typeName = h.type == null ? 'すべての罪種' : meta.types[h.type]!.label;
+
+  $('place').textContent = place;
+  $('facts').innerHTML = `<div><dt>期間</dt><dd>${period}</dd></div><div><dt>被害</dt><dd>${fmt.format(rows.length)}件</dd></div><div><dt>町丁目</dt><dd>${tc.length}</dd></div>`;
+  $('results-for').textContent = `${place}・${period}・${typeName}・${h.block == null ? 'すべての時間帯' : BLOCKS[h.block]}`;
+
+  const topN = tc.slice(0, 10);
+  const maxN = Math.max(topN[0]?.n ?? 1, 1);
+  const ex = history.excluded;
+  $('results-body').innerHTML = `
+    <div class="kpis">
+      ${kpi('この条件の被害', fmt.format(rows.length), '件', `${period}。1件＝被害に遭った1人です。`, 'main', TAG.fact)}
+      ${kpi('1日あたり', (rows.length / days).toFixed(1), '件', `${fmt.format(days)}日で割った平均`, '', TAG.fact)}
+      ${kpi('いちばん多い月', peak && peak.n ? `${Number(peak.month.slice(5))}月` : '-', peak && peak.n ? `${peak.month.slice(0, 4)}年` : '', peak && peak.n ? `${peak.n}件` : '被害なし', '', TAG.fact)}
+    </div>
+    <div class="block">
+      <h3>月ごとの被害</h3>
+      <div class="chart">${monthChart(months)}</div>
+    </div>
+    <div class="block">
+      <h3>曜日×時刻ごとの被害</h3>
+      <div class="legend"><span>少ない</span>${HEAT.map((c) => `<i class="sw" style="background:${c}"></i>`).join('')}<span>多い（1マスの最大 ${Math.max(...cells.flat())}件）</span></div>
+      <div class="chart">${weekHourChart(cells)}</div>
+      ${unknownHour ? `<p class="small muted">発生時刻の分からない ${unknownHour}件は表に入れていません。</p>` : ''}
+    </div>
+    <div class="block">
+      <h3>被害の多い町丁目</h3>
+      <p class="small muted">地図の円は町丁目ごとの件数です。円の位置は町丁目の代表点で、被害の起きた地点そのものではありません。<span class="tag est">代表点</span></p>
+      ${topN.length
+        ? `<ul class="bars towns">${topN
+            .map((t) => {
+              const town = townsById.get(t.town)!;
+              return `<li><button type="button" data-town="${t.town}"><span>${esc(town.name)}${h.city ? '' : `<span class="muted small">（${esc(town.city)}）</span>`}</span><span class="bar"><span style="width:${(t.n / maxN) * 100}%"></span></span><span class="n">${t.n}件</span></button></li>`;
+            })
+            .join('')}</ul>`
+        : '<p class="muted small">この条件の被害はありません。</p>'}
+      <p class="small muted">${noPoint ? `町丁目の代表点が無い ${noPoint}件は地図と町丁目の順位に入れていません（件数とグラフには入っています）。` : ''}元のデータのうち、始まりの日が ${history.start.slice(0, 4)}年より前の ${ex.outOfRange}件と、日付の無い ${ex.noDate}件は外しています。</p>
+    </div>`;
+
+  lastView = { risks: new Map(), order: [], incidents: [], ids: [], mult: {}, base: {}, history: tc };
+  setNight(h.block != null && isNightBlock(h.block));
   pushMap();
 }
 
@@ -415,7 +589,16 @@ function pushMap(): void {
   const maxR = Math.max(...v.ids.map((id) => v.risks.get(id) ?? 0), 1e-9);
   const pt = (id: number): LngLat => [townsById.get(id)!.lng, townsById.get(id)!.lat];
   const fc = (features: unknown[]) => ({ type: 'FeatureCollection', features });
+  const hist = v.history ?? [];
+  const maxH = Math.max(hist[0]?.n ?? 1, 1);
   pushPatrolData(map, {
+    history: fc(
+      hist.map((t) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: pt(t.town) },
+        properties: { r: 4 + 26 * Math.sqrt(t.n / maxH), v: Math.sqrt(t.n / maxH), tip: `${townsById.get(t.town)!.name}：${t.n}件（実績・位置は町丁目の代表点）` },
+      })),
+    ),
     columns: fc(
       v.ids
         .filter((id) => v.risks.has(id))
@@ -448,7 +631,11 @@ function pushMap(): void {
 
 function fitCity(): void {
   if (!map) return;
-  const pts = cityTownIds().map((id): LngLat => [townsById.get(id)!.lng, townsById.get(id)!.lat]);
+  // 県全体のときは、被害の大半がある沖縄本島に合わせる（離島へは地図を動かして見る）
+  const ids = state.mode === 'history'
+    ? (lastView?.history ?? []).map((t) => t.town).filter((id) => state.hist.city || meta.cityRegion[townsById.get(id)!.city] === 'hontou')
+    : cityTownIds();
+  const pts = ids.map((id): LngLat => [townsById.get(id)!.lng, townsById.get(id)!.lat]);
   if (!pts.length) return;
   const compact = window.matchMedia('(max-width: 1023px)').matches;
   map.fitBounds(boundsOf(pts), { padding: compact ? { top: 140, bottom: 90, left: 24, right: 24 } : { top: 80, bottom: 60, left: 340, right: 400 }, pitch: 50, bearing: -15, duration: 600 });
@@ -506,7 +693,7 @@ try {
   map.once('load', () => fitCity());
   map.on('mousemove', (ev: MapMouseEvent) => {
     if (!map || !layersReady) return;
-    const f = map.queryRenderedFeatures([ev.point.x, ev.point.y], { layers: ['spots', 'incidents', 'columns'] })[0];
+    const f = map.queryRenderedFeatures([ev.point.x, ev.point.y], { layers: ['spots', 'incidents', 'history', 'columns'] })[0];
     const rect = map.getCanvas().getBoundingClientRect();
     if (f?.properties.tip) showTip(rect.left + ev.point.x, rect.top + ev.point.y, esc(String(f.properties.tip)));
     else hideTip();
