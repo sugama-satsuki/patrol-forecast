@@ -1,0 +1,105 @@
+import { describe, expect, test } from 'vitest';
+import fs from 'node:fs';
+import { dateOf, filterHistory, monthlyCounts, weekHourCounts, townCounts, type HistoryRow } from '../src/history';
+
+// [市区町村, 町丁目(-1=代表点なし), 開始日からの日数, 時(-1=不明), 罪種]
+const rows: HistoryRow[] = [
+  [0, 10, 0, 20, 0], // 2023-01-01（日）20時
+  [0, 10, 1, 3, 1], // 2023-01-02（月）3時
+  [0, -1, 31, 12, 0], // 2023-02-01（水）12時・場所が分からない
+  [1, 20, 365, -1, 0], // 2024-01-01（月）時刻不明
+  [1, 20, 366, 23, 1], // 2024-01-02（火）23時
+];
+const START = '2023-01-01';
+
+describe('過去の記録：日付の読み取り', () => {
+  test('開始日からの日数を日付に戻せる（うるう年をまたいでもずれない）', () => {
+    expect(dateOf(START, 0)).toBe('2023-01-01');
+    expect(dateOf(START, 365)).toBe('2024-01-01');
+    expect(dateOf(START, 365 + 59)).toBe('2024-02-29');
+  });
+});
+
+describe('過去の記録：絞り込み', () => {
+  test('条件なしなら全件を残す', () => {
+    expect(filterHistory(rows, START, {})).toHaveLength(5);
+  });
+  test('地域・年・罪種で絞り込める', () => {
+    expect(filterHistory(rows, START, { city: 1 })).toHaveLength(2);
+    expect(filterHistory(rows, START, { year: 2023 })).toHaveLength(3);
+    expect(filterHistory(rows, START, { type: 1 })).toHaveLength(2);
+    expect(filterHistory(rows, START, { city: 0, year: 2023, type: 0 })).toHaveLength(2);
+  });
+  test('時間帯で絞ると、時刻の分からない被害は外れる', () => {
+    expect(filterHistory(rows, START, { block: 3 }).map((r) => r[3])).toEqual([20, 23]);
+    expect(filterHistory(rows, START, { block: 0 }).map((r) => r[3])).toEqual([3]);
+  });
+});
+
+describe('過去の記録：月ごとの件数', () => {
+  test('期間の全ての月を、被害が無い月も 0 件として並べる', () => {
+    const m = monthlyCounts(rows, START, '2023-01', '2024-01');
+    expect(m).toHaveLength(13);
+    expect(m[0]).toEqual({ month: '2023-01', n: 2 });
+    expect(m[1]).toEqual({ month: '2023-02', n: 1 });
+    expect(m[2]).toEqual({ month: '2023-03', n: 0 });
+    expect(m[12]).toEqual({ month: '2024-01', n: 2 });
+  });
+  test('月の合計は絞り込んだ件数と一致する', () => {
+    const m = monthlyCounts(rows, START, '2023-01', '2024-12');
+    expect(m.reduce((a, x) => a + x.n, 0)).toBe(rows.length);
+  });
+});
+
+describe('過去の記録：曜日×時刻の表', () => {
+  test('曜日と時刻の升に数え、時刻の分からない件数は別に数える', () => {
+    const { cells, unknownHour } = weekHourCounts(rows, START);
+    expect(cells).toHaveLength(7);
+    expect(cells[0]).toHaveLength(24);
+    expect(cells[0]![20]).toBe(1); // 日曜 20時
+    expect(cells[1]![3]).toBe(1); // 月曜 3時
+    expect(cells[3]![12]).toBe(1); // 水曜 12時
+    expect(cells[2]![23]).toBe(1); // 火曜 23時
+    expect(unknownHour).toBe(1);
+  });
+});
+
+describe('過去の記録：町丁目ごとの件数', () => {
+  test('代表点のある町丁目だけを数え、多い順に並べる', () => {
+    const c = townCounts(rows);
+    expect(c).toEqual([
+      { town: 10, n: 2 },
+      { town: 20, n: 2 },
+    ]);
+  });
+});
+
+describe('過去の記録：公開データとの突き合わせ', () => {
+  const read = (f: string) => JSON.parse(fs.readFileSync(new URL(`../public/data/${f}`, import.meta.url), 'utf8'));
+  const hist = read('history.json') as {
+    start: string;
+    end: string;
+    cities: string[];
+    excluded: { noDate: number; outOfRange: number; noCity: number };
+    rows: HistoryRow[];
+  };
+  const meta = read('meta.json') as { testMonth: string; testMonthIncidentsAll: number; incidentsTotal: number; types: unknown[] };
+
+  test('記録の件数と外した件数を足すと、元のデータの件数とちょうど一致する', () => {
+    const { noDate, outOfRange, noCity } = hist.excluded;
+    expect(hist.rows.length + noDate + outOfRange + noCity).toBe(meta.incidentsTotal);
+  });
+  test('振り返りの月の件数が、振り返り画面の被害の件数と一致する', () => {
+    const m = monthlyCounts(hist.rows, hist.start, meta.testMonth, meta.testMonth);
+    expect(m[0]!.n).toBe(meta.testMonthIncidentsAll);
+  });
+  test('記録の日付・罪種・地域は、すべて範囲の中にある', () => {
+    const last = (Date.parse(`${hist.end}T00:00:00Z`) - Date.parse(`${hist.start}T00:00:00Z`)) / 86400000;
+    for (const [c, , d, h, t] of hist.rows) {
+      expect(c >= 0 && c < hist.cities.length).toBe(true);
+      expect(d >= 0 && d <= last).toBe(true);
+      expect(h >= -1 && h <= 23).toBe(true);
+      expect(t >= 0 && t < meta.types.length).toBe(true);
+    }
+  });
+});
