@@ -148,3 +148,7 @@ details.more[open] summary { margin-bottom: 8px; }
   body[data-tab='map'] .tabbar [data-tab='map'],
   body[data-tab='results'] .tabbar [data-tab='results'] { color: var(--accent); box-shadow: inset 0 3px 0 var(--accent); }
 }
+.bars.towns li { display: block; padding: 0; }
+.bars.towns button { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 70px 48px; align-items: center; gap: 8px; padding: 4px 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.bars.towns button:hover, .bars.towns button:focus-visible { background: var(--bg-sub); }
+.bars.towns button > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
