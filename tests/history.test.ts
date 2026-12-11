@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import fs from 'node:fs';
-import { dateOf, filterHistory, monthlyCounts, weekHourCounts, townCounts, type HistoryRow } from '../src/history';
+import { crossTab, dateOf, filterHistory, monthlyCounts, townCounts, type HistoryRow } from '../src/history';
 
 // [市区町村, 町丁目(-1=代表点なし), 開始日からの日数, 時(-1=不明), 罪種]
 const rows: HistoryRow[] = [
@@ -52,15 +52,16 @@ describe('過去の記録：月ごとの件数', () => {
 });
 
 describe('過去の記録：曜日×時刻の表', () => {
-  test('曜日と時刻の升に数え、時刻の分からない件数は別に数える', () => {
-    const { cells, unknownHour } = weekHourCounts(rows, START);
+  test('曜日（月曜はじまり）と時刻の升に数え、時刻の分からない件数は別に数える', () => {
+    const t = crossTab(rows, { start: START, from: 0, to: 0, precip: [], tmax: [], types: [], years: [] }, 'dow', 'hour', 'count');
+    const cells = t.cells;
     expect(cells).toHaveLength(7);
     expect(cells[0]).toHaveLength(24);
-    expect(cells[0]![20]).toBe(1); // 日曜 20時
-    expect(cells[1]![3]).toBe(1); // 月曜 3時
-    expect(cells[3]![12]).toBe(1); // 水曜 12時
-    expect(cells[2]![23]).toBe(1); // 火曜 23時
-    expect(unknownHour).toBe(1);
+    expect(cells[6]![20]).toBe(1); // 日曜 20時
+    expect(cells[0]![3]).toBe(1); // 月曜 3時
+    expect(cells[2]![12]).toBe(1); // 水曜 12時
+    expect(cells[1]![23]).toBe(1); // 火曜 23時
+    expect(t.excluded.unknownHour).toBe(1);
   });
 });
 
