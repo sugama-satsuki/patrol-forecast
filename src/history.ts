@@ -1,4 +1,4 @@
-/** 過去の記録（犯罪の発生の実績）を絞り込み、月・曜日×時刻・町丁目ごとに数える。 */
+/** 過去の記録（犯罪の発生の実績）を絞り込み、月・掛け合わせ・町丁目ごとに数える。 */
 
 /**
  * [市区町村の番号, 町丁目の番号（代表点が無ければ -1）, 開始日からの日数, 時（不明なら -1）, 罪種の番号,
@@ -50,18 +50,6 @@ export function monthlyCounts(rows: HistoryRow[], start: string, from: string, t
     if (i !== undefined) out[i]!.n += 1;
   }
   return out;
-}
-
-/** cells[曜日 0=日][時 0〜23] の件数と、時刻の分からない件数 */
-export function weekHourCounts(rows: HistoryRow[], start: string): { cells: number[][]; unknownHour: number } {
-  const cells = Array.from({ length: 7 }, () => new Array<number>(24).fill(0));
-  const s = startMs(start);
-  let unknownHour = 0;
-  for (const [, , d, h] of rows) {
-    if (h < 0) { unknownHour += 1; continue; }
-    cells[new Date(s + d * DAY_MS).getUTCDay()]![h]! += 1;
-  }
-  return { cells, unknownHour };
 }
 
 /** 代表点のある町丁目ごとの件数（多い順、同じ件数は番号順） */
@@ -121,4 +109,95 @@ export function topDays(rows: HistoryRow[], n: number): Array<{ day: number; row
     .sort((a, b) => b[1].length - a[1].length || a[0] - b[0])
     .slice(0, n)
     .map(([day, list]) => ({ day, rows: [...list].sort((a, b) => hourKey(a[3]) - hourKey(b[3])) }));
+}
+
+export type DimKey = 'dow' | 'hour' | 'block' | 'month' | 'year' | 'weather' | 'temp' | 'type';
+export interface CrossContext {
+  start: string;
+  /** 期間（開始日からの日数、両端を含む） */
+  from: number;
+  to: number;
+  precip: Array<number | null>;
+  tmax: Array<number | null>;
+  types: string[];
+  years: number[];
+  /** 日数に入れる日（天気の絞り込みと同じ条件）。無ければ期間のすべての日 */
+  useDay?: (day: number) => boolean;
+}
+interface Dim {
+  key: DimKey;
+  name: string;
+  /** 日で決まる項目か（1日あたりの日数の数え方に使う） */
+  perDay: boolean;
+  labels: (c: CrossContext) => string[];
+  /** その日の値（日で決まる項目）。分からなければ null */
+  ofDay?: (day: number, c: CrossContext) => number | null;
+  /** その被害の値（日で決まらない項目）。分からなければ null */
+  ofRow?: (r: HistoryRow) => number | null;
+}
+
+const utcOf = (c: CrossContext, day: number) => new Date(Date.parse(`${c.start}T00:00:00Z`) + day * 86400000);
+
+export const DIMENSIONS: Dim[] = [
+  { key: 'dow', name: '曜日', perDay: true, labels: () => ['月', '火', '水', '木', '金', '土', '日'], ofDay: (d, c) => (utcOf(c, d).getUTCDay() + 6) % 7 },
+  { key: 'hour', name: '時刻', perDay: false, labels: () => Array.from({ length: 24 }, (_, h) => `${h}時`), ofRow: (r) => (r[3] < 0 ? null : r[3]) },
+  { key: 'block', name: '時間帯', perDay: false, labels: () => ['深夜', '午前', '午後', '夜'], ofRow: (r) => (r[3] < 0 ? null : Math.floor(r[3] / 6)) },
+  { key: 'month', name: '月', perDay: true, labels: () => Array.from({ length: 12 }, (_, m) => `${m + 1}月`), ofDay: (d, c) => utcOf(c, d).getUTCMonth() },
+  { key: 'year', name: '年', perDay: true, labels: (c) => c.years.map((y) => `${y}年`), ofDay: (d, c) => { const i = c.years.indexOf(utcOf(c, d).getUTCFullYear()); return i < 0 ? null : i; } },
+  {
+    key: 'weather', name: '天気', perDay: true, labels: () => ['降らない', '雨', '大雨'],
+    ofDay: (d, c) => { const p = c.precip[d]; return p == null ? null : p >= 10 ? 2 : p >= 1 ? 1 : 0; },
+  },
+  {
+    key: 'temp', name: '最高気温', perDay: true, labels: () => ['20℃未満', '20〜25℃', '25〜30℃', '30℃以上'],
+    ofDay: (d, c) => { const t = c.tmax[d]; return t == null ? null : t >= 30 ? 3 : t >= 25 ? 2 : t >= 20 ? 1 : 0; },
+  },
+  { key: 'type', name: '罪種', perDay: false, labels: (c) => c.types, ofRow: (r) => r[4] },
+];
+
+export interface CrossTable {
+  rowLabels: string[];
+  colLabels: string[];
+  /** count なら件数、perDay なら 1日あたりの件数 */
+  cells: number[][];
+  /** その升の日数（perDay の分母） */
+  days: number[][];
+  excluded: { unknownHour: number; missingWeather: number };
+}
+
+/** rows を縦 rowKey × 横 colKey で数える。時刻の分からない被害・天気（気温）の欠測の日の被害は外して数を返す */
+export function crossTab(rows: HistoryRow[], c: CrossContext, rowKey: DimKey, colKey: DimKey, mode: 'count' | 'perDay'): CrossTable {
+  const R = DIMENSIONS.find((d) => d.key === rowKey)!;
+  const C = DIMENSIONS.find((d) => d.key === colKey)!;
+  const rowLabels = R.labels(c), colLabels = C.labels(c);
+  const counts = rowLabels.map(() => new Array<number>(colLabels.length).fill(0));
+  const days = rowLabels.map(() => new Array<number>(colLabels.length).fill(0));
+  const excluded = { unknownHour: 0, missingWeather: 0 };
+  const usesWeather = (d: Dim) => d.key === 'weather' || d.key === 'temp';
+  const valueOf = (d: Dim, r: HistoryRow) => (d.perDay ? d.ofDay!(r[2], c) : d.ofRow!(r));
+  for (const r of rows) {
+    const a = valueOf(R, r), b = valueOf(C, r);
+    if (a == null || b == null) {
+      if ((!R.perDay && R.key !== 'type' && a == null) || (!C.perDay && C.key !== 'type' && b == null)) excluded.unknownHour += 1;
+      else if ((usesWeather(R) && a == null) || (usesWeather(C) && b == null)) excluded.missingWeather += 1;
+      continue;
+    }
+    counts[a]![b]! += 1;
+  }
+  // 日数：日で決まる項目の値ごとに数える。日で決まらない項目の升には同じ日数が入る
+  for (let d = c.from; d <= c.to; d++) {
+    if (c.useDay && !c.useDay(d)) continue;
+    const a = R.perDay ? R.ofDay!(d, c) : null;
+    const b = C.perDay ? C.ofDay!(d, c) : null;
+    if ((R.perDay && a == null) || (C.perDay && b == null)) continue;
+    for (let i = 0; i < rowLabels.length; i++) {
+      if (R.perDay && i !== a) continue;
+      for (let j = 0; j < colLabels.length; j++) {
+        if (C.perDay && j !== b) continue;
+        days[i]![j]! += 1;
+      }
+    }
+  }
+  const cells = mode === 'count' ? counts : counts.map((row, i) => row.map((n, j) => (days[i]![j]! ? n / days[i]![j]! : 0)));
+  return { rowLabels, colLabels, cells, days, excluded };
 }

@@ -20,7 +20,7 @@ import {
 import { formatExpected, rankOf } from './format';
 import { fetchAllEntities, getToken, incidentsToHistory, INCIDENT_ATTRS, testMonthIncidents, WEATHER_ATTRS, weatherToSeries, type HistoryData } from './geonicdb';
 import { hashOf, modeFromHash, viewOf, type Mode, type View } from './view';
-import { countDays, dateOf, filterByWeather, filterHistory, monthlyCounts, monthlyRain, topDays, townCounts, weekHourCounts, type DayKind, type HistoryRow } from './history';
+import { countDays, dateOf, filterByWeather, filterHistory, monthlyCounts, monthlyRain, topDays, townCounts, crossTab, dayKind, DIMENSIONS, type CrossTable, type DayKind, type DimKey, type HistoryRow } from './history';
 import { boundsOf, columnPolygon, isNightBlock, type LngLat } from './geo';
 import { addPatrolLayers, BASEMAPS, createMap, loadMachGl, pushPatrolData, styleUrl, type BasemapKind, type MachMap, type MapMouseEvent } from './map';
 
@@ -161,7 +161,7 @@ const state = {
   weather: 'dry' as (typeof WEATHERS)[number]['key'],
   tmax: 22,
   basemap: (localStorage.getItem('patrol:basemap') as BasemapKind | null) ?? 'plain',
-  hist: { city: '' as string, year: null as number | null, type: null as number | null, block: null as number | null, weather: null as DayKind | null, focusDay: null as number | null },
+  hist: { city: '' as string, year: null as number | null, type: null as number | null, block: null as number | null, weather: null as DayKind | null, focusDay: null as number | null, crossRow: 'dow' as DimKey, crossCol: 'hour' as DimKey, crossMode: 'count' as 'count' | 'perDay' },
 };
 
 const cityTownIds = () => towns.filter((t) => t.city === state.city).map((t) => t.id);
@@ -495,25 +495,44 @@ function monthChart(months: Array<{ month: string; n: number; tip?: string }>, c
   return `${s}</svg>`;
 }
 
-function weekHourChart(cells: number[][]): string {
-  const W = 330, pl = 20, pr = 4, pt = 4, ch = 14, pb = 16;
-  const H = pt + ch * 7 + pb;
-  const cw = (W - pl - pr) / 24;
-  const max = Math.max(...cells.flat(), 1);
-  // 月曜はじまりで並べる
-  const order = [1, 2, 3, 4, 5, 6, 0];
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="曜日と時刻ごとの被害の件数">`;
-  order.forEach((dow, row) => {
-    const yy = pt + row * ch;
-    s += `<text x="${pl - 5}" y="${yy + ch - 4}" text-anchor="end">${DOW[dow]}</text>`;
-    for (let h = 0; h < 24; h++) {
-      const v = cells[dow]![h]!;
-      s += `<rect x="${pl + h * cw + 0.5}" y="${yy + 0.5}" width="${cw - 1}" height="${ch - 1}" rx="2" fill="${heatColor(v, max)}" data-tip="${DOW[dow]}曜 ${h}時台：${v}件（実績）"/>`;
-    }
+const fmtCell = (v: number, mode: 'count' | 'perDay') => (mode === 'count' ? fmt.format(v) : v === 0 ? '0' : v < 0.01 ? v.toPrecision(1) : v.toFixed(2));
+
+function crossChart(t: CrossTable, counts: CrossTable, mode: 'count' | 'perDay'): string {
+  const W = 330, pr = 4, pt = 4;
+  const nr = t.rowLabels.length, nc = t.colLabels.length;
+  const pl = Math.max(20, Math.max(...t.rowLabels.map((l) => l.length)) * 11 + 6);
+  const ch = nr > 12 ? 12 : 16;
+  const cw = (W - pl - pr) / nc;
+  const rotate = nc <= 12 && t.colLabels.some((l) => l.length * 10 > cw);
+  const pb = rotate ? Math.max(...t.colLabels.map((l) => l.length)) * 9 + 8 : 16;
+  const H = pt + ch * nr + pb;
+  const max = Math.max(...t.cells.flat(), 0) || 1;
+  const step = nc > 12 ? 6 : 1;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="被害の掛け合わせの表">`;
+  t.rowLabels.forEach((rl, i) => {
+    const yy = pt + i * ch;
+    s += `<text x="${pl - 5}" y="${yy + ch - 4}" text-anchor="end">${esc(rl)}</text>`;
+    t.colLabels.forEach((cl, j) => {
+      const v = t.cells[i]![j]!;
+      const n = counts.cells[i]![j]!;
+      const d = t.days[i]![j]!;
+      const tip = mode === 'count' ? `${rl}・${cl}：${fmt.format(n)}件（実績）` : `${rl}・${cl}：1日あたり ${fmtCell(v, mode)}件（${fmt.format(n)}件 ÷ ${fmt.format(d)}日・実績から計算）`;
+      s += `<rect x="${pl + j * cw + 0.5}" y="${yy + 0.5}" width="${Math.max(1, cw - 1)}" height="${ch - 1}" rx="2" fill="${heatColor(v, max)}" data-tip="${esc(tip)}"/>`;
+    });
   });
-  for (const h of [0, 6, 12, 18]) s += `<text x="${pl + h * cw}" y="${H - 4}">${h}時</text>`;
+  t.colLabels.forEach((cl, j) => {
+    if (j % step) return;
+    const x = pl + j * cw + (step === 1 ? cw / 2 : 0);
+    const y = pt + ch * nr + 12;
+    s += rotate
+      ? `<text x="${x}" y="${y - 4}" text-anchor="end" transform="rotate(-45 ${x} ${y - 4})">${esc(cl)}</text>`
+      : `<text x="${x}" y="${y}" ${step === 1 ? 'text-anchor="middle"' : ''}>${esc(cl)}</text>`;
+  });
   return `${s}</svg>`;
 }
+
+const dimOptions = (id: string, value: DimKey, label: string) =>
+  `<label class="cross-pick">${label}<select id="${id}">${DIMENSIONS.map((d) => `<option value="${d.key}" ${d.key === value ? 'selected' : ''}>${d.name}</option>`).join('')}</select></label>`;
 
 function weatherOfDay(station: WeatherData['regions'][string], day: number): string {
   const p = station.precip[day], t = station.tmax[day];
@@ -558,7 +577,15 @@ function renderHistory(): void {
   const top = topDays(rows, 10);
   if (h.focusDay != null && !top.some((d) => d.day === h.focusDay)) h.focusDay = null;
   const months = monthlyCounts(rows, history.start, from, to);
-  const { cells, unknownHour } = weekHourCounts(rows, history.start);
+  const crossCtx = {
+    start: history.start, from: fromOff, to: toOff, precip: station.precip, tmax: station.tmax,
+    types: meta.types.map((t) => t.label), years: h.year ? [h.year] : histYears,
+    useDay: h.weather ? (d: number) => dayKind(station.precip[d]) === h.weather : undefined,
+  };
+  const crossCounts = crossTab(rows, crossCtx, h.crossRow, h.crossCol, 'count');
+  const cross = h.crossMode === 'count' ? crossCounts : crossTab(rows, crossCtx, h.crossRow, h.crossCol, 'perDay');
+  const crossMax = Math.max(...cross.cells.flat(), 0);
+  const usesWeather = [h.crossRow, h.crossCol].some((k) => k === 'weather' || k === 'temp');
   const tc = townCounts(rows);
   const days = (Date.parse(`${to}-01T00:00:00Z`) - Date.parse(`${from}-01T00:00:00Z`)) / 86400000 + new Date(Date.UTC(Number(to.slice(0, 4)), Number(to.slice(5)), 0)).getUTCDate();
   const noPoint = rows.filter((r) => r[1] < 0).length;
@@ -614,10 +641,17 @@ function renderHistory(): void {
       <p class="small muted">地域・期間・罪種・時間帯の条件で、${esc(station.name)}の観測値で分けた実際の件数です${dayCount.missing ? `（観測値の欠けた ${dayCount.missing}日は外しています）` : ''}。ほかの条件（曜日や季節）をそろえた比べ方ではありません。そろえた結果は、シミュレーションの「見つかったパターン」にあります。<span class="tag fact">実績</span></p>
     </div>
     <div class="block">
-      <h3>曜日×時刻ごとの被害</h3>
-      <div class="legend"><span>少ない</span>${HEAT.map((c) => `<i class="sw" style="background:${c}"></i>`).join('')}<span>多い（1マスの最大 ${Math.max(...cells.flat())}件）</span></div>
-      <div class="chart">${weekHourChart(cells)}</div>
-      ${unknownHour ? `<p class="small muted">発生時刻の分からない ${unknownHour}件は表に入れていません。</p>` : ''}
+      <h3>掛け合わせで見る被害</h3>
+      <div class="cross-picks">${dimOptions('cross-row', h.crossRow, '縦')}<button type="button" class="swap" id="cross-swap" aria-label="縦と横を入れ替える">⇄</button>${dimOptions('cross-col', h.crossCol, '横')}</div>
+      <div class="segmented cross-mode" role="group" data-cross-mode>${(['count', 'perDay'] as const).map((m) => `<button type="button" data-v="${m}" aria-pressed="${h.crossMode === m}">${m === 'count' ? '件数' : '1日あたり'}</button>`).join('')}</div>
+      <div class="legend"><span>少ない</span>${HEAT.map((c) => `<i class="sw" style="background:${c}"></i>`).join('')}<span>多い（1マスの最大 ${fmtCell(crossMax, h.crossMode)}件${h.crossMode === 'perDay' ? '／日' : ''}）</span></div>
+      <div class="chart">${crossChart(cross, crossCounts, h.crossMode)}</div>
+      <p class="small muted">${[
+        h.crossMode === 'perDay' ? '1日あたりは、マスの件数をその条件の日数で割った値です（雨の日は晴れの日より少ないので、件数だけでは比べられません）。' : '件数は、日数の違い（雨の日は少ないなど）をそろえていません。比べるときは「1日あたり」にしてください。',
+        usesWeather ? `天気と最高気温は${esc(station.name)}の観測値（気象庁）で、降らない＝1mm未満・雨＝1〜10mm・大雨＝10mm以上です。` : '',
+        cross.excluded.unknownHour ? `発生時刻の分からない ${fmt.format(cross.excluded.unknownHour)}件は入れていません。` : '',
+        cross.excluded.missingWeather ? `観測値の欠けた日の ${fmt.format(cross.excluded.missingWeather)}件は入れていません。` : '',
+      ].join('')}<span class="tag fact">実績</span>${usesWeather ? '<span class="tag fact">観測値</span>' : ''}</p>
     </div>
     <div class="block">
       <h3>被害の多い町丁目</h3>
@@ -642,7 +676,28 @@ function renderHistory(): void {
   pushMap();
 }
 
+$('results').addEventListener('change', (e) => {
+  const el = e.target as HTMLSelectElement;
+  if (el.id !== 'cross-row' && el.id !== 'cross-col') return;
+  const h = state.hist;
+  const v = el.value as DimKey;
+  if (el.id === 'cross-row') { if (v === h.crossCol) h.crossCol = h.crossRow; h.crossRow = v; }
+  else { if (v === h.crossRow) h.crossRow = h.crossCol; h.crossCol = v; }
+  render();
+});
 $('results').addEventListener('click', (e) => {
+  const target = e.target as HTMLElement;
+  if (target.closest('#cross-swap')) {
+    [state.hist.crossRow, state.hist.crossCol] = [state.hist.crossCol, state.hist.crossRow];
+    render();
+    return;
+  }
+  const modeBtn = target.closest('[data-cross-mode] button[data-v]') as HTMLButtonElement | null;
+  if (modeBtn) {
+    state.hist.crossMode = modeBtn.dataset.v as 'count' | 'perDay';
+    render();
+    return;
+  }
   const el = e.target as HTMLElement;
   const focusBtn = el.closest('[data-focus-day]') as HTMLElement | null;
   if (focusBtn) {
