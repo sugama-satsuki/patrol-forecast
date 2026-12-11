@@ -101,7 +101,18 @@ export function addPatrolLayers(map: MachMap, opts: { dark: boolean; photo: bool
       firstSymbol,
     );
   }
-  for (const id of ['columns', 'route', 'spots', 'incidents']) map.addSource(id, { type: 'geojson', data: EMPTY });
+  for (const id of ['history', 'columns', 'route', 'spots', 'incidents']) map.addSource(id, { type: 'geojson', data: EMPTY });
+
+  map.addLayer({
+    id: 'history', type: 'circle', source: 'history',
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, ['*', 0.45, ['get', 'r']], 14, ['get', 'r']],
+      'circle-color': ['interpolate', ['linear'], ['get', 'v'], 0, COLORS.ramp[1], 0.5, COLORS.ramp[2], 1, COLORS.ramp[3]],
+      'circle-opacity': 0.62,
+      'circle-stroke-color': opts.dark ? '#0b1220' : '#ffffff',
+      'circle-stroke-width': 1,
+    },
+  });
 
   map.addLayer({
     id: 'columns', type: 'fill-extrusion', source: 'columns',
@@ -133,6 +144,7 @@ export function addPatrolLayers(map: MachMap, opts: { dark: boolean; photo: bool
 }
 
 export interface PatrolData {
+  history: unknown;
   columns: unknown;
   route: unknown;
   spots: unknown;
@@ -140,6 +152,7 @@ export interface PatrolData {
 }
 
 export function pushPatrolData(map: MachMap, data: PatrolData): void {
+  map.getSource('history')?.setData(data.history);
   map.getSource('columns')?.setData(data.columns);
   map.getSource('route')?.setData(data.route);
   map.getSource('spots')?.setData(data.spots);
