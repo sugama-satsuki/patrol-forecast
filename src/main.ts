@@ -17,6 +17,7 @@ import {
   type Town,
   type TypeCoef,
 } from './model';
+import { formatExpected, rankOf } from './format';
 import { filterHistory, monthlyCounts, townCounts, weekHourCounts, type HistoryRow } from './history';
 import { boundsOf, columnPolygon, isNightBlock, type LngLat } from './geo';
 import { addPatrolLayers, BASEMAPS, createMap, loadMachGl, pushPatrolData, styleUrl, type BasemapKind, type MachMap, type MapMouseEvent } from './map';
@@ -267,7 +268,7 @@ function routeList(order: number[], risks: Map<number, number>, base: Base, mult
     .map((id, i) => {
       const t = townsById.get(id)!;
       const hit = hitTowns?.has(id) ? '<span class="hit">この時間帯に被害あり</span>' : '';
-      return `<li><button type="button" data-town="${id}"><span class="no">${i + 1}</span><span><b>${esc(t.name)}</b><br><span class="muted small">見込み ${risks.get(id)!.toFixed(2)}件・主な罪種：${mainType(base, id, mult, state.block)}</span> ${hit}</span></button></li>`;
+      return `<li><button type="button" data-town="${id}"><span class="no">${i + 1}</span><span><b>${esc(t.name)}</b><br><span class="muted small">見込み ${formatExpected(risks.get(id)!)}・主な罪種：${mainType(base, id, mult, state.block)}</span> ${hit}</span></button></li>`;
     })
     .join('')}</ol>`;
 }
@@ -589,6 +590,7 @@ function pushMap(): void {
   const maxR = Math.max(...v.ids.map((id) => v.risks.get(id) ?? 0), 1e-9);
   const pt = (id: number): LngLat => [townsById.get(id)!.lng, townsById.get(id)!.lat];
   const fc = (features: unknown[]) => ({ type: 'FeatureCollection', features });
+  const rank = rankOf(v.risks);
   const hist = v.history ?? [];
   const maxH = Math.max(hist[0]?.n ?? 1, 1);
   pushPatrolData(map, {
@@ -607,7 +609,7 @@ function pushMap(): void {
           return {
             type: 'Feature',
             geometry: { type: 'Polygon', coordinates: [columnPolygon(pt(id), 90, 10)] },
-            properties: { r, h: 20 + r * 700, kind: 'column', tip: `${townsById.get(id)!.name}：見込み ${v.risks.get(id)!.toFixed(2)}件（予測）` },
+            properties: { r, h: 20 + r * 700, kind: 'column', tip: `${townsById.get(id)!.name}：見込み ${formatExpected(v.risks.get(id)!)}（予測）・${v.risks.size}か所中 ${rank.get(id)}位` },
           };
         }),
     ),
@@ -616,7 +618,7 @@ function pushMap(): void {
       v.order.map((id, i) => ({
         type: 'Feature',
         geometry: { type: 'Point', coordinates: pt(id) },
-        properties: { no: i + 1, tip: `${i + 1}. ${townsById.get(id)!.name}（見込み ${v.risks.get(id)!.toFixed(2)}件・${mainType(v.base, id, v.mult, state.block)}）` },
+        properties: { no: i + 1, tip: `${i + 1}. ${townsById.get(id)!.name}（見込み ${formatExpected(v.risks.get(id)!)}・${mainType(v.base, id, v.mult, state.block)}）` },
       })),
     ),
     incidents: fc(
