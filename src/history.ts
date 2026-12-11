@@ -67,3 +67,40 @@ export function townCounts(rows: HistoryRow[]): Array<{ town: number; n: number 
   for (const [, t] of rows) if (t >= 0) c.set(t, (c.get(t) ?? 0) + 1);
   return [...c.entries()].map(([town, n]) => ({ town, n })).sort((a, b) => b.n - a.n || a.town - b.town);
 }
+
+export type DayKind = 'rain' | 'dry';
+
+/** 1日の降水量から、雨の日（1mm以上）・降らない日（1mm未満）を決める。欠測は null */
+export function dayKind(precip: number | null | undefined): DayKind | null {
+  if (precip == null) return null;
+  return precip >= 1 ? 'rain' : 'dry';
+}
+
+/** precip[開始日からの日数] の天気が kind の日に起きた被害だけを残す（欠測の日は外れる） */
+export function filterByWeather(rows: HistoryRow[], precip: Array<number | null>, kind: DayKind): HistoryRow[] {
+  return rows.filter((r) => dayKind(precip[r[2]]) === kind);
+}
+
+/** from〜to（開始日からの日数、両端を含む）の雨の日・降らない日・欠測の日の数 */
+export function countDays(precip: Array<number | null>, from: number, to: number): { rain: number; dry: number; missing: number } {
+  const c = { rain: 0, dry: 0, missing: 0 };
+  for (let d = from; d <= to; d++) {
+    const k = dayKind(precip[d]);
+    if (k) c[k] += 1;
+    else c.missing += 1;
+  }
+  return c;
+}
+
+/** from〜to（YYYY-MM）の月ごとの降水量の合計と、欠測の日数 */
+export function monthlyRain(precip: Array<number | null>, start: string, from: string, to: string): Array<{ month: string; mm: number; missing: number }> {
+  const out = monthlyCounts([], start, from, to).map((m) => ({ month: m.month, mm: 0, missing: 0 }));
+  const index = new Map(out.map((m, i) => [m.month, i]));
+  precip.forEach((v, d) => {
+    const i = index.get(dateOf(start, d).slice(0, 7));
+    if (i === undefined) return;
+    if (v == null) out[i]!.missing += 1;
+    else out[i]!.mm = Math.round((out[i]!.mm + v) * 10) / 10;
+  });
+  return out;
+}

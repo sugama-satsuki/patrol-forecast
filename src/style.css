@@ -12,6 +12,7 @@
   --est-soft: #fff4e5;
   --est-ink: #8a4b00;
   --bar-neutral: #c9ced6;
+  --rain: #3fa7b5;
   --shadow: 0 6px 24px rgba(16, 24, 40, 0.12);
   --radius: 14px;
   --gap: 12px;
@@ -34,6 +35,7 @@ body.dark {
   --est-soft: #3a2a12;
   --est-ink: #ffcf8a;
   --bar-neutral: #4a5563;
+  --rain: #4fb8c4;
   --shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
 }
 
@@ -156,3 +158,4 @@ details.more[open] summary { margin-bottom: 8px; }
 .bars.towns button { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 70px 48px; align-items: center; gap: 8px; padding: 4px 6px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .bars.towns button:hover, .bars.towns button:focus-visible { background: var(--bg-sub); }
 .bars.towns button > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.block h3.sub { font-size: 12px; margin-top: 10px; color: var(--text-muted); }
