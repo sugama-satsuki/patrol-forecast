@@ -7,6 +7,8 @@
 """
 
 import csv
+import html
+import time
 import datetime as dt
 import json
 import math
@@ -48,11 +50,13 @@ def csv_url(year, idx, key):
 # CSV の並び順（R6_01〜R6_07 などの番号）
 CSV_ORDER = ["hittakuri", "syazyounerai", "buhinnerai", "zidouhanbaikinerai", "zidousyatou", "ootobaitou", "zitensyatou"]
 ADDR_BASE = "https://japanese-addresses-v2.geoloniamaps.com/api/ja/"
+# 気象庁の地上気象観測所（沖縄県 prec_no=91）。緯度経度は観測所の位置
 WEATHER_POINTS = {
-    "hontou": {"name": "那覇", "lat": 26.21, "lng": 127.68},
-    "miyako": {"name": "宮古島", "lat": 24.80, "lng": 125.28},
-    "yaeyama": {"name": "石垣島", "lat": 24.34, "lng": 124.16},
+    "hontou": {"name": "那覇", "block": "47936", "lat": 26.207, "lng": 127.687},
+    "miyako": {"name": "宮古島", "block": "47927", "lat": 24.793, "lng": 125.277},
+    "yaeyama": {"name": "石垣島", "block": "47918", "lat": 24.337, "lng": 124.163},
 }
+JMA_DAILY = "https://www.data.jma.go.jp/stats/etrn/view/daily_s1.php?prec_no=91&block_no={block}&year={year}&month={month}&day=&view="
 REGION_CITIES = {
     "miyako": {"宮古島市", "多良間村"},
     "yaeyama": {"石垣市", "竹富町", "与那国町"},
@@ -200,6 +204,9 @@ def load_incidents():
                     "date": parse_date(r["発生年月日（始期）"]),
                     "hour": parse_hour(r["発生時（始期）"]),
                     "place": r.get("発生場所", "").strip(),
+                    # 罪種によって列が無いものは None、列はあるが空のものは ""
+                    "placeDetail": (r.get("発生場所の詳細") or "").strip() if "発生場所の詳細" in r else None,
+                    "lock": (r.get("施錠関係") or "").strip() if "施錠関係" in r else None,
                     "station": r.get("管轄警察署（発生地）", "").strip(),
                 })
     return rows
@@ -229,17 +236,48 @@ def load_city_points(city):
     return by_chome, {k: [sum(p[0] for p in v) / len(v), sum(p[1] for p in v) / len(v)] for k, v in by_oaza.items()}
 
 
+def jma_value(cell):
+    """気象庁の表の1マス。「--」は現象なし（0）、「)」は準正常値で使う。「]」（資料不足）・「×」・「///」・空は None"""
+    c = cell.strip()
+    if c == "--":
+        return 0.0
+    if not c or "]" in c or "×" in c or "/" in c or "#" in c:
+        return None
+    try:
+        return float(c.replace(")", "").strip())
+    except ValueError:
+        return None
+
+
+def parse_jma_daily(text, year, month):
+    """気象庁「過去の気象データ検索」日ごとの値（daily_s1）の表から、降水量の合計と最高気温を読む"""
+    table = re.search(r"<table id='tablefix1'.*?</table>", text, re.S)
+    if not table:
+        raise ValueError(f"気象庁の表が見つかりません: {year}-{month:02d}")
+    out = {}
+    for row in re.findall(r"<tr class=[\"']mtx[\"'][^>]*>(.*?)</tr>", table.group(0), re.S):
+        cells = [html.unescape(re.sub(r"<[^>]+>", "", c)) for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+        if len(cells) < 8 or not cells[0].strip().isdigit():
+            continue
+        day = int(cells[0])
+        out[f"{year}-{month:02d}-{day:02d}"] = {"precip": jma_value(cells[3]), "tmax": jma_value(cells[7])}
+    return out
+
+
 def load_weather(region):
     pt = WEATHER_POINTS[region]
-    url = (
-        f"https://archive-api.open-meteo.com/v1/archive?latitude={pt['lat']}&longitude={pt['lng']}"
-        f"&start_date={DATA_START}&end_date={DATA_END}"
-        "&daily=precipitation_sum,temperature_2m_max&timezone=Asia%2FTokyo"
-    )
-    p = fetch(url, os.path.join(RAW, f"weather_{region}.json"))
-    with open(p, encoding="utf-8") as f:
-        d = json.load(f)["daily"]
-    return {t: {"precip": pr or 0.0, "tmax": tm} for t, pr, tm in zip(d["time"], d["precipitation_sum"], d["temperature_2m_max"])}
+    out = {}
+    d = dt.date.fromisoformat(DATA_START).replace(day=1)
+    end = dt.date.fromisoformat(DATA_END)
+    while d <= end:
+        path = os.path.join(RAW, "jma", f"{pt['block']}_{d.year}{d.month:02d}.html")
+        if not os.path.exists(path):
+            fetch(JMA_DAILY.format(block=pt["block"], year=d.year, month=d.month), path)
+            time.sleep(1)
+        with open(path, encoding="utf-8", errors="replace") as f:
+            out.update(parse_jma_daily(f.read(), d.year, d.month))
+        d = (d.replace(day=28) + dt.timedelta(days=4)).replace(day=1)
+    return {k: v for k, v in out.items() if DATA_START <= k <= DATA_END}
 
 
 # ---------- 特徴量 ----------
@@ -261,6 +299,18 @@ def day_features(date_str, weather):
     return f
 
 
+def weather_complete(w):
+    return w is not None and w["precip"] is not None and w["tmax"] is not None
+
+
+def day_features_filled(date_str, weather, tmax_fill):
+    """欠測の日も特徴量を作る。降水量の欠測は雨なし、最高気温の欠測は tmax_fill とし、欠けた項目名を返す"""
+    w = weather[date_str]
+    missing = [k for k in ("precip", "tmax") if w[k] is None]
+    filled = {"precip": 0.0 if w["precip"] is None else w["precip"], "tmax": tmax_fill if w["tmax"] is None else w["tmax"]}
+    return day_features(date_str, {date_str: filled}), missing
+
+
 def daterange(start, end):
     d = dt.date.fromisoformat(start)
     e = dt.date.fromisoformat(end)
@@ -270,10 +320,13 @@ def daterange(start, end):
 
 
 def fit_context(rows, weather, start, end):
-    days = list(daterange(start, end))
+    # 天気が欠測の日は学習に使わない
+    all_days = list(daterange(start, end))
+    days = [d for d in all_days if weather_complete(weather.get(d))]
     idx = {d: i for i, d in enumerate(days)}
     F = np.array([[day_features(d, weather)[k] for k in FEATURES] for d in days])
-    trend = (np.arange(len(days)) - len(days) / 2) / 365.0
+    offsets = np.array([all_days.index(d) for d in days], dtype=float)
+    trend = (offsets - len(all_days) / 2) / 365.0
     X = np.column_stack([np.ones(len(days)), F, trend])
     mean = F.mean(axis=0)
     out = {}
@@ -352,13 +405,21 @@ def ngsi_incident(i, r, town):
         "id": eid,
         "type": "CrimeIncident",
         "crimeType": {"type": "Property", "value": dict(TYPES)[r["type"]]},
-        "occurredDate": {"type": "Property", "value": r["date"]},
-        "occurredHour": {"type": "Property", "value": r["hour"]},
         "address": {"type": "Property", "value": {"addressRegion": "沖縄県", "addressLocality": r["city"], "streetAddress": r["town"]}},
-        "placeCategory": {"type": "Property", "value": r["place"]},
-        "policeStation": {"type": "Property", "value": r["station"]},
+        "placeCategory": {"type": "Property", "value": r["place"] or "不明"},
+        "policeStation": {"type": "Property", "value": r["station"] or "不明"},
         "source": {"type": "Property", "value": "沖縄県警察 犯罪発生情報（オープンデータ）"},
     }
+    # 分からない値は項目ごと出さない（NGSI-LD の Property は null を持てない）
+    if r["date"]:
+        e["occurredDate"] = {"type": "Property", "value": r["date"]}
+    if r["hour"] is not None:
+        e["occurredHour"] = {"type": "Property", "value": r["hour"]}
+    # 罪種によって列が無いもの（None）は出さない。列があって空なら「不明」
+    if r.get("placeDetail") is not None:
+        e["placeDetail"] = {"type": "Property", "value": r["placeDetail"] or "不明"}
+    if r.get("lock") is not None:
+        e["lockStatus"] = {"type": "Property", "value": r["lock"] or "不明"}
     if town:
         e["location"] = {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [town["lng"], town["lat"]]}}
         e["locationPrecision"] = {"type": "Property", "value": "町丁目の代表点（発生地点そのものではない）"}
@@ -367,16 +428,20 @@ def ngsi_incident(i, r, town):
 
 def ngsi_weather(region, date_str, w):
     pt = WEATHER_POINTS[region]
-    return {
+    e = {
         "id": f"urn:ngsi-ld:WeatherObserved:okinawa-{region}:{date_str}",
         "type": "WeatherObserved",
         "dateObserved": {"type": "Property", "value": date_str},
-        "precipitation": {"type": "Property", "value": w["precip"], "unitCode": "MMT"},
-        "temperatureMax": {"type": "Property", "value": w["tmax"], "unitCode": "CEL"},
         "moonIllumination": {"type": "Property", "value": round(moon_illumination(date_str), 3)},
-        "source": {"type": "Property", "value": "Open-Meteo 過去気象（再解析による推定値）・月齢は計算値"},
+        "source": {"type": "Property", "value": f"気象庁 過去の気象データ（{pt['name']}の観測値）・月齢は計算値"},
         "location": {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [pt["lng"], pt["lat"]]}},
     }
+    # 欠測（資料不足など）の値は項目ごと出さない
+    if w["precip"] is not None:
+        e["precipitation"] = {"type": "Property", "value": w["precip"], "unitCode": "MMT"}
+    if w["tmax"] is not None:
+        e["temperatureMax"] = {"type": "Property", "value": w["tmax"], "unitCode": "CEL"}
+    return e
 
 
 # ---------- 本体 ----------
@@ -421,9 +486,10 @@ def main():
     days_out = {}
     for region, w in weathers.items():
         days_out[region] = []
+        month_tmax = [w[d]["tmax"] for d in month_days(TEST_MONTH) if w[d]["tmax"] is not None]
         for d in month_days(TEST_MONTH):
-            f = day_features(d, w)
-            days_out[region].append({"date": d, "precip": w[d]["precip"], "tmax": w[d]["tmax"], "ctx": {k: round(v, 5) for k, v in f.items()}})
+            f, missing = day_features_filled(d, w, tmax_fill=round(sum(month_tmax) / len(month_tmax), 1))
+            days_out[region].append({"date": d, "precip": w[d]["precip"], "tmax": w[d]["tmax"], "missing": missing, "ctx": {k: round(v, 5) for k, v in f.items()}})
 
     type_idx = {k: i for i, (k, _) in enumerate(TYPES)}
     test_inc = []
@@ -443,8 +509,8 @@ def main():
         return {"days": len(sel), "avg": round(sum(sel) / len(sel), 1) if sel else None}
 
     observed = {
-        "rain": daily_counts(lambda d: weather[d]["precip"] >= 1),
-        "dry": daily_counts(lambda d: weather[d]["precip"] < 1),
+        "rain": daily_counts(lambda d: weather[d]["precip"] is not None and weather[d]["precip"] >= 1),
+        "dry": daily_counts(lambda d: weather[d]["precip"] is not None and weather[d]["precip"] < 1),
         "fullish": daily_counts(lambda d: moon_illumination(d) >= 0.9),
         "newish": daily_counts(lambda d: moon_illumination(d) <= 0.1),
     }
@@ -466,6 +532,7 @@ def main():
         "cityRegion": {c: region_of(c) for c in cities},
         "weatherPoints": WEATHER_POINTS,
         "backtestTrainEnd": BACKTEST_TRAIN_END,
+        "dataStart": DATA_START,
         "dataEnd": DATA_END,
         "incidentsTotal": len(rows),
         "incidentsUnmatchedTown": unmatched,
@@ -473,11 +540,12 @@ def main():
         "testMonthIncidentsUsable": len(test_inc),
         "cityTestCounts": city_counts,
         "observed": observed,
+        "weatherMissing": {r: [d for d in daterange(DATA_START, DATA_END) if not weather_complete(w.get(d))] for r, w in weathers.items()},
         "hours": hours,
         "sources": {
             "crime": "沖縄県警察 犯罪発生情報のオープンデータ 2023年・2024年・2025年",
             "address": "Geolonia 住所データ（アドレス・ベース・レジストリ由来）の町丁目代表点",
-            "weather": "Open-Meteo Historical Weather API（再解析による推定値。那覇・宮古島・石垣島の3地点）",
+            "weather": "気象庁「過去の気象データ検索」の観測値（那覇・宮古島・石垣島の日ごとの降水量の合計と最高気温）を加工して作成",
             "moon": "計算値（朔望月 29.53 日）",
         },
     }
@@ -499,6 +567,16 @@ def main():
     start = dt.date.fromisoformat(DATA_START)
     city_idx = {c: i for i, c in enumerate(cities)}
     history_rows = []
+    labels = {"place": [], "detail": [], "lock": [], "town": []}
+    label_idx = {k: {} for k in labels}
+
+    def label(kind, value):
+        # 列が無い罪種は ""（画面に出さない）、列はあるが空なら「不明」
+        value = "" if value is None else (value or "不明")
+        if value not in label_idx[kind]:
+            label_idx[kind][value] = len(labels[kind])
+            labels[kind].append(value)
+        return label_idx[kind][value]
     excluded = {"noDate": len(rows) - len(valid), "outOfRange": 0, "noCity": 0}
     for r in valid:
         if r["city"] not in city_idx:
@@ -514,9 +592,24 @@ def main():
             offset,
             r["hour"] if r["hour"] is not None else -1,
             type_idx[r["type"]],
+            label("place", r["place"]),
+            label("detail", r["placeDetail"]),
+            label("lock", r["lock"]),
+            label("town", r["town"]),
         ])
     history_rows.sort(key=lambda x: (x[2], x[3], x[0], x[1], x[4]))
-    dump("history.json", {"start": DATA_START, "end": DATA_END, "cities": cities, "excluded": excluded, "rows": history_rows})
+    # 過去のデータの画面用：日ごとの天気（観測値。欠測は null）
+    all_days = list(daterange(DATA_START, DATA_END))
+    dump("weather.json", {
+        "start": DATA_START,
+        "end": DATA_END,
+        "source": meta["sources"]["weather"],
+        "regions": {
+            r: {"name": WEATHER_POINTS[r]["name"], "precip": [w[d]["precip"] for d in all_days], "tmax": [w[d]["tmax"] for d in all_days]}
+            for r, w in weathers.items()
+        },
+    })
+    dump("history.json", {"start": DATA_START, "end": DATA_END, "cities": cities, "excluded": excluded, "labels": labels, "rows": history_rows})
 
     os.makedirs(NGSI, exist_ok=True)
     with open(os.path.join(NGSI, "crime_incidents.jsonl"), "w", encoding="utf-8") as f:

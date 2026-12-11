@@ -115,3 +115,85 @@ class PoissonFit(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+JMA_SAMPLE = """<table id='tablefix1' class='data2_s'>
+<tr><th>日</th><th>気圧(hPa)</th></tr>
+<tr><th>現地</th></tr>
+<tr><th>平均</th></tr>
+<tr><th>1時間</th></tr>
+<tr class="mtx" style="text-align:right;"><td style="white-space:nowrap"><div class="a_print"><a href='x'>1</a></div></td><td>1020.0</td><td>1026.0</td><td>12.5</td><td>3.0</td><td>1.0</td><td>17.4</td><td>19.8</td><td>15.4</td></tr>
+<tr class="mtx" style="text-align:right;"><td>2</td><td>1019.3</td><td>1025.2</td><td>--</td><td>--</td><td>--</td><td>17.9</td><td>19.4 )</td><td>16.7</td></tr>
+<tr class="mtx" style="text-align:right;"><td>3</td><td>1019.3</td><td>1025.2</td><td>4.5 ]</td><td>--</td><td>--</td><td>17.9</td><td>×</td><td>16.7</td></tr>
+</table>"""
+
+
+class JmaDaily(unittest.TestCase):
+    def test_reads_rain_total_and_max_temperature_per_day(self):
+        d = build.parse_jma_daily(JMA_SAMPLE, 2023, 1)
+        self.assertEqual(d["2023-01-01"], {"precip": 12.5, "tmax": 19.8})
+
+    def test_no_rain_mark_is_zero_and_quasi_normal_value_is_kept(self):
+        d = build.parse_jma_daily(JMA_SAMPLE, 2023, 1)
+        self.assertEqual(d["2023-01-02"], {"precip": 0.0, "tmax": 19.4})
+
+    def test_insufficient_or_missing_values_become_none(self):
+        d = build.parse_jma_daily(JMA_SAMPLE, 2023, 1)
+        self.assertEqual(d["2023-01-03"], {"precip": None, "tmax": None})
+
+    def test_cell_marks(self):
+        self.assertEqual(build.jma_value("0.0"), 0.0)
+        self.assertEqual(build.jma_value("--"), 0.0)
+        self.assertEqual(build.jma_value("21.3 )"), 21.3)
+        self.assertIsNone(build.jma_value("4.5 ]"))
+        self.assertIsNone(build.jma_value("×"))
+        self.assertIsNone(build.jma_value("///"))
+        self.assertIsNone(build.jma_value(""))
+
+
+class MissingWeather(unittest.TestCase):
+    W = {
+        "2025-12-09": {"precip": 3.0, "tmax": 23.0},
+        "2025-12-10": {"precip": None, "tmax": 24.4},
+        "2025-12-11": {"precip": 0.0, "tmax": None},
+    }
+
+    def test_complete_only_when_both_values_exist(self):
+        self.assertTrue(build.weather_complete(self.W["2025-12-09"]))
+        self.assertFalse(build.weather_complete(self.W["2025-12-10"]))
+        self.assertFalse(build.weather_complete(self.W["2025-12-11"]))
+
+    def test_missing_rain_is_treated_as_no_rain_and_reported(self):
+        f, missing = build.day_features_filled("2025-12-10", self.W, tmax_fill=22.0)
+        self.assertEqual((f["rain"], f["heavy"], f["tmax"]), (0.0, 0.0, 24.4))
+        self.assertEqual(missing, ["precip"])
+
+    def test_missing_temperature_uses_given_fill_and_is_reported(self):
+        f, missing = build.day_features_filled("2025-12-11", self.W, tmax_fill=22.0)
+        self.assertEqual(f["tmax"], 22.0)
+        self.assertEqual(missing, ["tmax"])
+
+    def test_complete_day_reports_nothing(self):
+        f, missing = build.day_features_filled("2025-12-09", self.W, tmax_fill=22.0)
+        self.assertEqual((f["rain"], missing), (1.0, []))
+
+
+class NgsiIncident(unittest.TestCase):
+    BASE = {"type": "zitensyatou", "city": "那覇市", "town": "牧志１丁目", "date": "2025-12-05", "hour": 19,
+            "place": "道路上", "placeDetail": "駐車（輪）場", "lock": "施錠せず", "station": "那覇"}
+
+    def test_includes_place_detail_and_lock(self):
+        e = build.ngsi_incident(1, self.BASE, None)
+        self.assertEqual(e["placeDetail"]["value"], "駐車（輪）場")
+        self.assertEqual(e["lockStatus"]["value"], "施錠せず")
+
+    def test_unknown_values_are_left_out_not_null(self):
+        r = dict(self.BASE, hour=None, date=None, placeDetail=None, lock=None)
+        e = build.ngsi_incident(2, r, None)
+        for k in ("occurredHour", "occurredDate", "placeDetail", "lockStatus"):
+            self.assertNotIn(k, e)
+        self.assertNotIn(None, [v.get("value") for v in e.values() if isinstance(v, dict)])
+
+    def test_blank_lock_in_existing_column_is_kept_as_unknown(self):
+        e = build.ngsi_incident(3, dict(self.BASE, lock=""), None)
+        self.assertEqual(e["lockStatus"]["value"], "不明")

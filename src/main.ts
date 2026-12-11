@@ -18,8 +18,9 @@ import {
   type TypeCoef,
 } from './model';
 import { formatExpected, rankOf } from './format';
+import { fetchAllEntities, getToken, incidentsToHistory, INCIDENT_ATTRS, testMonthIncidents, WEATHER_ATTRS, weatherToSeries, type HistoryData } from './geonicdb';
 import { hashOf, modeFromHash, viewOf, type Mode, type View } from './view';
-import { filterHistory, monthlyCounts, townCounts, weekHourCounts, type HistoryRow } from './history';
+import { countDays, dateOf, filterByWeather, filterHistory, monthlyCounts, monthlyRain, topDays, townCounts, weekHourCounts, type DayKind, type HistoryRow } from './history';
 import { boundsOf, columnPolygon, isNightBlock, type LngLat } from './geo';
 import { addPatrolLayers, BASEMAPS, createMap, loadMachGl, pushPatrolData, styleUrl, type BasemapKind, type MachMap, type MapMouseEvent } from './map';
 
@@ -36,15 +37,17 @@ interface Meta {
   cityTestCounts: Record<string, number>;
   observed: Record<string, { days: number; avg: number }>;
   sources: Record<string, string>;
+  weatherMissing: Record<string, string[]>;
+  dataStart?: string;
 }
-interface History {
+type History = HistoryData;
+interface TestDay { date: string; precip: number | null; tmax: number | null; missing?: string[]; ctx: Record<string, number> }
+interface WeatherData {
   start: string;
   end: string;
-  cities: string[];
-  excluded: { noDate: number; outOfRange: number; noCity: number };
-  rows: HistoryRow[];
+  source: string;
+  regions: Record<string, { name: string; precip: Array<number | null>; tmax: Array<number | null> }>;
 }
-interface TestDay { date: string; precip: number; tmax: number; ctx: Record<string, number> }
 
 const BLOCKS = ['深夜 0〜6時', '午前 6〜12時', '午後 12〜18時', '夜 18〜24時'];
 const BLOCK_SHORT = ['深夜', '午前', '午後', '夜'];
@@ -63,7 +66,23 @@ const load = <T>(f: string): Promise<T> => fetch(`${import.meta.env.BASE_URL}dat
   if (!r.ok) throw new Error(`${f} を読めませんでした`);
   return r.json() as Promise<T>;
 });
-const [meta, towns, ctxBt, ctxAll, baseBt, baseAll, testDays, testInc, history] = await Promise.all([
+const GEONICDB_URL = ((import.meta.env.VITE_GEONICDB_URL as string | undefined) || 'https://playground.geonicdb.geolonia.com').replace(/\/$/, '');
+const GEONICDB_KEY = import.meta.env.VITE_GEONICDB_API_KEY as string | undefined;
+const TOKEN_STORE = 'patrol:geonicdb-token';
+
+async function geonicToken(fresh = false): Promise<string> {
+  try {
+    const c = JSON.parse(sessionStorage.getItem(TOKEN_STORE) ?? 'null') as { token: string; exp: number } | null;
+    if (!fresh && c && c.exp > Date.now()) return c.token;
+  } catch { /* 保存できない環境では毎回もらう */ }
+  const token = await getToken(GEONICDB_URL, GEONICDB_KEY!);
+  try { sessionStorage.setItem(TOKEN_STORE, JSON.stringify({ token, exp: Date.now() + 50 * 60000 })); } catch { /* 同上 */ }
+  return token;
+}
+
+const tokenPromise = GEONICDB_KEY ? geonicToken().catch((e: Error) => e) : null;
+
+const [meta, towns, ctxBt, ctxAll, baseBt, baseAll, testDays] = await Promise.all([
   load<Meta>('meta.json'),
   load<Town[]>('towns.json'),
   load<Record<string, TypeCoef>>('context_backtest.json'),
@@ -71,9 +90,44 @@ const [meta, towns, ctxBt, ctxAll, baseBt, baseAll, testDays, testInc, history] 
   load<Base>('base_backtest.json'),
   load<Base>('base_all.json'),
   load<Record<string, TestDay[]>>('test_days.json'),
-  load<Array<[number, number, number, number]>>('test_incidents.json'),
-  load<History>('history.json'),
 ]);
+
+interface DataSource { kind: 'geonicdb' | 'file'; crime: number; weather: number; reason?: string }
+
+/** 実績（犯罪の発生と天気）を GeonicDB から読む。読めなければ同じ内容の控えのファイルを読み、そのことを画面に出す */
+async function loadFacts(): Promise<{ history: History; weather: WeatherData; testInc: Array<[number, number, number, number]>; source: DataSource }> {
+  let reason = 'GeonicDB の鍵が設定されていません';
+  if (GEONICDB_KEY && tokenPromise) {
+    try {
+      const first = await tokenPromise;
+      if (first instanceof Error) throw first;
+      const read = (token: string) =>
+        Promise.all([
+          fetchAllEntities(GEONICDB_URL, token, 'CrimeIncident', INCIDENT_ATTRS),
+          fetchAllEntities(GEONICDB_URL, token, 'WeatherObserved', WEATHER_ATTRS),
+        ]);
+      const [ci, wo] = await read(first).catch(async () => read(await geonicToken(true)));
+      const start = meta.dataStart ?? '2023-01-01';
+      const h = incidentsToHistory(ci, { towns, types: meta.types, cities: Object.keys(meta.cityRegion), start, end: meta.dataEnd });
+      const w = weatherToSeries(wo, { start, end: meta.dataEnd, names: Object.fromEntries(Object.entries(meta.weatherPoints).map(([k, v]) => [k, v.name])) });
+      return {
+        history: h,
+        weather: { ...w, source: meta.sources.weather! },
+        testInc: testMonthIncidents(h.rows, start, meta.testMonth),
+        source: { kind: 'geonicdb', crime: ci.length, weather: wo.length },
+      };
+    } catch (e) {
+      reason = (e as Error).message;
+    }
+  }
+  const [history, weather, testInc] = await Promise.all([
+    load<History>('history.json'),
+    load<WeatherData>('weather.json'),
+    load<Array<[number, number, number, number]>>('test_incidents.json'),
+  ]);
+  return { history, weather, testInc, source: { kind: 'file', crime: meta.incidentsTotal, weather: Object.values(weather.regions)[0]!.precip.length * Object.keys(weather.regions).length, reason } };
+}
+const { history, weather, testInc, source: dataSource } = await loadFacts();
 
 const typeKeys = meta.types.map((t) => t.key);
 const typeLabel = Object.fromEntries(meta.types.map((t) => [t.key, t.label]));
@@ -107,7 +161,7 @@ const state = {
   weather: 'dry' as (typeof WEATHERS)[number]['key'],
   tmax: 22,
   basemap: (localStorage.getItem('patrol:basemap') as BasemapKind | null) ?? 'plain',
-  hist: { city: '' as string, year: null as number | null, type: null as number | null, block: null as number | null },
+  hist: { city: '' as string, year: null as number | null, type: null as number | null, block: null as number | null, weather: null as DayKind | null, focusDay: null as number | null },
 };
 
 const cityTownIds = () => towns.filter((t) => t.city === state.city).map((t) => t.id);
@@ -203,6 +257,11 @@ function renderHistoryForm(): void {
       <div class="field-label">時間帯</div>
       ${seg('hblock', [{ v: '', label: 'すべて' }, ...BLOCKS.map((b, i) => ({ v: String(i), label: b }))], h.block == null ? '' : String(h.block), 'wrap')}
       <p class="field-hint">時間帯で絞ると、発生時刻の分からない被害は外れます。</p>
+    </div>
+    <div class="field">
+      <div class="field-label">天気</div>
+      ${seg('hweather', [{ v: '', label: 'すべて' }, { v: 'rain', label: '雨の日' }, { v: 'dry', label: '降らない日' }], h.weather ?? '')}
+      <p class="field-hint">${esc(histStation().name)}の観測所で 1日に 1mm 以上降った日を雨の日とします（気象庁の観測値${state.hist.city ? '' : '。県全体は那覇で分けます'}）。観測値が欠けている日は外れます。</p>
     </div>`;
 }
 
@@ -257,6 +316,7 @@ $('form').addEventListener('click', (e) => {
       return;
     case 'year': state.hist.year = v ? Number(v) : null; break;
     case 'hblock': state.hist.block = v ? Number(v) : null; break;
+    case 'hweather': state.hist.weather = (v || null) as DayKind | null; break;
     case 'k': state.k = Number(v); break;
     case 'block': state.block = Number(v); break;
     case 'weather': state.weather = v as typeof state.weather; break;
@@ -317,6 +377,12 @@ function dailyChart(daily: Array<{ date: string; actual: number; model: number }
   return `${s}</svg>`;
 }
 
+function weatherText(d: TestDay): string {
+  const p = d.precip == null ? '降水 欠測（雨なしとして計算）' : `降水 ${d.precip}mm`;
+  const t = d.tmax == null ? '最高気温 欠測（月の平均で計算）' : `最高 ${d.tmax}℃`;
+  return `${p}・${t}（気象庁の観測値）`;
+}
+
 interface MapView { risks: Map<number, number>; order: number[]; incidents: Incident[]; ids: number[]; mult: Multipliers; base: Base; history?: Array<{ town: number; n: number }> }
 let lastView: MapView | null = null;
 
@@ -372,7 +438,7 @@ function render(): void {
       </div>
       <div class="block">
         <h3>${dateLabel(day.date)} ${BLOCKS[state.block]} の巡回</h3>
-        <p class="small muted">降水 ${day.precip}mm・最高 ${day.tmax}℃（推定値）・月の明るさ ${Math.round(day.ctx.moon! * 100)}%｜この時間帯の被害 ${list.length}件のうち、巡回先で ${list.filter((x) => chosen.has(x.t)).length}件。地図の赤い点が実際の被害です。</p>
+        <p class="small muted">${weatherText(day)}・月の明るさ ${Math.round(day.ctx.moon! * 100)}%｜この時間帯の被害 ${list.length}件のうち、巡回先で ${list.filter((x) => chosen.has(x.t)).length}件。地図の赤い点が実際の被害です。</p>
         ${routeList(order, risks, baseBt, day.mult, hitTowns)}
       </div>`;
   } else {
@@ -406,19 +472,25 @@ function render(): void {
 const HEAT = ['#cce3fd', '#6aabf1', '#2370cd', '#0e3d7e'];
 const heatColor = (v: number, max: number) => (v === 0 ? 'var(--bg-sub-strong)' : HEAT[Math.min(HEAT.length - 1, Math.floor((v / max) * HEAT.length))]!);
 
-function monthChart(months: Array<{ month: string; n: number }>): string {
-  const W = 330, H = 130, pl = 26, pr = 6, pt = 8, pb = 18;
+const histStation = () => {
+  const region = state.hist.city ? meta.cityRegion[state.hist.city] ?? 'hontou' : 'hontou';
+  return weather.regions[region]!;
+};
+const offsetOf = (date: string) => (Date.parse(`${date}T00:00:00Z`) - Date.parse(`${history.start}T00:00:00Z`)) / 86400000;
+
+function monthChart(months: Array<{ month: string; n: number; tip?: string }>, color = 'var(--accent)', label = '月ごとの被害の件数', H = 130): string {
+  const W = 330, pl = 26, pr = 6, pt = 8, pb = 18;
   const step = Math.max(1, Math.ceil(Math.max(...months.map((m) => m.n), 1) / 3));
   const top = step * 3;
   const bw = (W - pl - pr) / months.length;
   const y = (v: number) => H - pb - ((H - pb - pt) * v) / top;
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="月ごとの被害の件数">`;
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}">`;
   for (let i = 0; i <= 3; i++) s += `<line x1="${pl}" x2="${W - pr}" y1="${y(step * i)}" y2="${y(step * i)}" stroke="var(--bg-sub-strong)"/><text x="${pl - 4}" y="${y(step * i) + 3}" text-anchor="end">${step * i}</text>`;
   months.forEach((m, i) => {
     const x = pl + i * bw + 1, w = Math.max(1, bw - 2);
-    if (m.n > 0) s += `<rect x="${x}" y="${y(m.n)}" width="${w}" height="${y(0) - y(m.n)}" rx="2" fill="var(--accent)"/>`;
+    if (m.n > 0) s += `<rect x="${x}" y="${y(m.n)}" width="${w}" height="${y(0) - y(m.n)}" rx="2" fill="${color}"/>`;
     if (m.month.endsWith('-01')) s += `<text x="${x}" y="${H - 5}">${m.month.slice(0, 4)}年</text>`;
-    s += `<rect x="${pl + i * bw}" y="0" width="${bw}" height="${H}" fill="transparent" data-tip="${m.month.slice(0, 4)}年${Number(m.month.slice(5))}月：${m.n}件（実績）"/>`;
+    s += `<rect x="${pl + i * bw}" y="0" width="${bw}" height="${H}" fill="transparent" data-tip="${m.tip ?? `${m.month.slice(0, 4)}年${Number(m.month.slice(5))}月：${m.n}件（実績）`}"/>`;
   });
   return `${s}</svg>`;
 }
@@ -443,13 +515,48 @@ function weekHourChart(cells: number[][]): string {
   return `${s}</svg>`;
 }
 
+function weatherOfDay(station: WeatherData['regions'][string], day: number): string {
+  const p = station.precip[day], t = station.tmax[day];
+  const rain = p == null ? '降水 欠測' : p >= 1 ? `雨 ${p}mm` : `降らない（${p}mm）`;
+  return `${rain}・${t == null ? '最高気温 欠測' : `最高 ${t}℃`}`;
+}
+
+function dayItem(day: number, list: HistoryRow[], station: WeatherData['regions'][string], showCity: boolean): string {
+  const date = dateOf(history.start, day);
+  const L = history.labels;
+  const items = list
+    .map((r) => {
+      const town = L.town[r[8] ?? -1] ?? '';
+      const where = `${showCity ? `${esc(history.cities[r[0]]!)} ` : ''}${esc(town)}`;
+      const place = [...new Set([L.place[r[5] ?? -1], L.detail[r[6] ?? -1]])].filter((x) => x && x !== 'その他').join('・') || 'その他';
+      const lock = L.lock[r[7] ?? -1];
+      return `<li><span class="hr">${r[3] < 0 ? '時刻不明' : `${r[3]}時台`}</span><b>${esc(meta.types[r[4]]!.label)}</b><span>${where}</span><span class="muted">${esc(place)}${lock ? `・${esc(lock)}` : ''}</span></li>`;
+    })
+    .join('');
+  const open = state.hist.focusDay === day;
+  return `<details class="day" ${open ? 'open' : ''}>
+    <summary><span class="d">${date.slice(0, 4)}/${dateLabel(date)}</span><span class="n">${list.length}件</span><span class="w">${weatherOfDay(station, day)}</span></summary>
+    <button type="button" class="focus" data-focus-day="${day}" aria-pressed="${open}">${open ? '地図に表示中' : '地図で見る'}</button>
+    <ol class="incidents">${items}</ol>
+  </details>`;
+}
+
 function renderHistory(): void {
   const h = state.hist;
   renderHistoryForm();
   const cityIdx = h.city ? history.cities.indexOf(h.city) : null;
-  const rows = filterHistory(history.rows, history.start, { city: cityIdx, year: h.year, type: h.type, block: h.block });
+  const baseRows = filterHistory(history.rows, history.start, { city: cityIdx, year: h.year, type: h.type, block: h.block });
+  const station = histStation();
+  const rows = h.weather ? filterByWeather(baseRows, station.precip, h.weather) : baseRows;
   const from = h.year ? `${h.year}-01` : history.start.slice(0, 7);
   const to = h.year ? `${h.year}-12` : history.end.slice(0, 7);
+  const fromOff = offsetOf(`${from}-01`);
+  const toOff = h.year ? offsetOf(`${h.year}-12-31`) : offsetOf(history.end);
+  const dayCount = countDays(station.precip, fromOff, toOff);
+  const rainMonths = monthlyRain(station.precip, history.start, from, to);
+  const kindName = { rain: '雨の日', dry: '降らない日' } as const;
+  const top = topDays(rows, 10);
+  if (h.focusDay != null && !top.some((d) => d.day === h.focusDay)) h.focusDay = null;
   const months = monthlyCounts(rows, history.start, from, to);
   const { cells, unknownHour } = weekHourCounts(rows, history.start);
   const tc = townCounts(rows);
@@ -462,7 +569,16 @@ function renderHistory(): void {
 
   $('place').textContent = place;
   $('facts').innerHTML = `<div><dt>期間</dt><dd>${period}</dd></div><div><dt>被害</dt><dd>${fmt.format(rows.length)}件</dd></div><div><dt>町丁目</dt><dd>${tc.length}</dd></div>`;
-  $('results-for').textContent = `${place}・${period}・${typeName}・${h.block == null ? 'すべての時間帯' : BLOCKS[h.block]}`;
+  $('results-for').textContent = `${place}・${period}・${typeName}・${h.block == null ? 'すべての時間帯' : BLOCKS[h.block]}${h.weather ? `・${kindName[h.weather]}` : ''}`;
+  const rainRows = filterByWeather(baseRows, station.precip, 'rain').length;
+  const dryRows = filterByWeather(baseRows, station.precip, 'dry').length;
+  const perDay = (n: number, d: number) => (d ? n / d : 0);
+  const cmpMax = Math.max(perDay(rainRows, dayCount.rain), perDay(dryRows, dayCount.dry), 1e-9);
+  const cmpBar = (name: string, n: number, d: number) =>
+    `<li><span>${name}（${fmt.format(d)}日）</span><span class="bar"><span style="width:${(perDay(n, d) / cmpMax) * 100}%"></span></span><span class="n">${perDay(n, d).toFixed(1)}件</span></li>`;
+  const perDayKpi = h.weather
+    ? kpi('1日あたり', perDay(rows.length, dayCount[h.weather]).toFixed(1), '件', `${kindName[h.weather]} ${fmt.format(dayCount[h.weather])}日で割った平均`, '', TAG.fact)
+    : kpi('1日あたり', (rows.length / days).toFixed(1), '件', `${fmt.format(days)}日で割った平均`, '', TAG.fact);
 
   const topN = tc.slice(0, 10);
   const maxN = Math.max(topN[0]?.n ?? 1, 1);
@@ -470,12 +586,32 @@ function renderHistory(): void {
   $('results-body').innerHTML = `
     <div class="kpis">
       ${kpi('この条件の被害', fmt.format(rows.length), '件', `${period}。1件＝被害に遭った1人です。`, 'main', TAG.fact)}
-      ${kpi('1日あたり', (rows.length / days).toFixed(1), '件', `${fmt.format(days)}日で割った平均`, '', TAG.fact)}
+      ${perDayKpi}
       ${kpi('いちばん多い月', peak && peak.n ? `${Number(peak.month.slice(5))}月` : '-', peak && peak.n ? `${peak.month.slice(0, 4)}年` : '', peak && peak.n ? `${peak.n}件` : '被害なし', '', TAG.fact)}
     </div>
     <div class="block">
       <h3>月ごとの被害</h3>
       <div class="chart">${monthChart(months)}</div>
+      <h3 class="sub">月ごとの雨の量（mm・${esc(station.name)}）<span class="tag fact">観測値</span></h3>
+      <div class="chart">${monthChart(
+        rainMonths.map((m) => ({ month: m.month, n: m.mm, tip: `${m.month.slice(0, 4)}年${Number(m.month.slice(5))}月：降水量 ${m.mm}mm（${station.name}・観測値）${m.missing ? `・欠測 ${m.missing}日` : ''}` })),
+        'var(--rain)',
+        `月ごとの降水量（${station.name}）`,
+        90,
+      )}</div>
+    </div>
+    <div class="block">
+      <h3>被害の多かった日（上位${top.length}日）</h3>
+      <p class="small muted">日付を押すと、その日の被害の一覧が開きます。「地図で見る」で、その日の被害を地図に赤い点で出します（位置は町丁目の代表点）。天気は${esc(station.name)}の日ごとの観測値です。<span class="tag fact">実績</span><span class="tag fact">観測値</span></p>
+      ${top.length ? `<div class="days">${top.map((d) => dayItem(d.day, d.rows, station, !h.city)).join('')}</div>` : '<p class="muted small">この条件の被害はありません。</p>'}
+    </div>
+    <div class="block">
+      <h3>雨の日と降らない日（1日あたりの被害）</h3>
+      <ul class="bars">
+        ${cmpBar('雨の日', rainRows, dayCount.rain)}
+        ${cmpBar('降らない日', dryRows, dayCount.dry)}
+      </ul>
+      <p class="small muted">地域・期間・罪種・時間帯の条件で、${esc(station.name)}の観測値で分けた実際の件数です${dayCount.missing ? `（観測値の欠けた ${dayCount.missing}日は外しています）` : ''}。ほかの条件（曜日や季節）をそろえた比べ方ではありません。そろえた結果は、シミュレーションの「見つかったパターン」にあります。<span class="tag fact">実績</span></p>
     </div>
     <div class="block">
       <h3>曜日×時刻ごとの被害</h3>
@@ -497,13 +633,29 @@ function renderHistory(): void {
       <p class="small muted">${noPoint ? `町丁目の代表点が無い ${noPoint}件は地図と町丁目の順位に入れていません（件数とグラフには入っています）。` : ''}元のデータのうち、始まりの日が ${history.start.slice(0, 4)}年より前の ${ex.outOfRange}件と、日付の無い ${ex.noDate}件は外しています。</p>
     </div>`;
 
-  lastView = { risks: new Map(), order: [], incidents: [], ids: [], mult: {}, base: {}, history: tc };
+  const focus = top.find((d) => d.day === h.focusDay);
+  const focusIncidents: Incident[] = (focus?.rows ?? [])
+    .filter((r) => r[1] >= 0)
+    .map((r) => ({ t: r[1], d: dateOf(history.start, r[2]), b: r[3] < 0 ? -1 : Math.floor(r[3] / 6), type: typeKeys[r[4]] }));
+  lastView = { risks: new Map(), order: [], incidents: focusIncidents, ids: [], mult: {}, base: {}, history: tc };
   setNight(h.block != null && isNightBlock(h.block));
   pushMap();
 }
 
 $('results').addEventListener('click', (e) => {
   const el = e.target as HTMLElement;
+  const focusBtn = el.closest('[data-focus-day]') as HTMLElement | null;
+  if (focusBtn) {
+    const day = Number(focusBtn.dataset.focusDay);
+    state.hist.focusDay = state.hist.focusDay === day ? null : day;
+    render();
+    if (map && lastView?.incidents.length) {
+      const pts = lastView.incidents.map((x): LngLat => [townsById.get(x.t)!.lng, townsById.get(x.t)!.lat]);
+      map.fitBounds(boundsOf(pts), { padding: { top: 120, bottom: 80, left: 360, right: 420 }, maxZoom: 14, duration: 600 });
+      if (window.matchMedia('(max-width: 1023px)').matches) setTab('map');
+    }
+    return;
+  }
   const day = el.closest('[data-date]') as HTMLElement | null;
   if (day) {
     state.reviewDate = day.dataset.date!;
@@ -571,7 +723,7 @@ function renderAbout(): void {
     <ul>
       <li><b>犯罪の発生</b>：${esc(s.crime!)}（${fmt.format(meta.incidentsTotal)}件。ひったくり・車上ねらい・部品ねらい・自動販売機ねらい・自動車盗・オートバイ盗・自転車盗）<span class="tag fact">実績</span></li>
       <li><b>場所</b>：${esc(s.address!)}。発生した地点そのものではありません。町丁目が分からない ${meta.incidentsUnmatchedTown}件は外しています。<span class="tag est">代表点</span></li>
-      <li><b>天気</b>：${esc(s.weather!)}<span class="tag est">推定値</span></li>
+      <li><b>天気</b>：${esc(s.weather!)}。観測値の欠けた日は ${Object.entries(meta.weatherMissing).map(([r, v]) => `${esc(weather.regions[r]!.name)} ${v.length}日`).join('・')}です。学習には那覇の値を使い、欠けた日は外しています。振り返りの日に欠けがあれば、雨なし（気温は月の平均）として計算し、その日に「欠測」と書きます。<span class="tag fact">観測値</span></li>
       <li><b>月の満ち欠け</b>：${esc(s.moon!)}</li>
     </ul>
     <h3>しくみ</h3>
@@ -583,7 +735,9 @@ function renderAbout(): void {
     <h3>振り返りのやり方</h3>
     <p>${meta.backtestTrainEnd.replaceAll('-', '/')} までのデータだけで学び、${monthLabel}の実際の被害と照らし合わせました。「救えたかもしれない人」は、巡回先で起きていた被害に、巡回で防げる割合（仮の値）を掛けた推定です。</p>
     <h3>GeonicDB</h3>
-    <p>犯罪の発生と日ごとの天気（3地点）は、NGSI-LD のエンティティ（CrimeIncident・WeatherObserved）として GeonicDB に登録できる形で作っています。出どころと位置の確かさを必ず持たせます。</p>
+    <p>犯罪の発生（CrimeIncident ${fmt.format(meta.incidentsTotal)}件）と日ごとの天気（WeatherObserved 3地点）を NGSI-LD のエンティティとして GeonicDB に入れ、画面を開くたびにそこから読んでいます。どのエンティティにも出どころ（source）を持たせ、位置には「町丁目の代表点」であること（locationPrecision）を付けています。</p>
+    <p>読み取りには、読み取りだけ・この2種類だけ・このサイトからだけに絞った API キーを使っています。予測のための計算結果（見込みや係数）は、GeonicDB ではなく、このサイトのファイルから読んでいます。</p>
+    <p>${dataSource.kind === 'geonicdb' ? `今回は GeonicDB から犯罪 ${fmt.format(dataSource.crime)}件・天気 ${fmt.format(dataSource.weather)}件を読みました。` : `今回は GeonicDB から読めなかったため（${esc(dataSource.reason ?? '')}）、同じ内容の控えのファイルを表示しています。`}</p>
     <pre>${esc(JSON.stringify(sample, null, 2))}</pre>
     <h3>限界</h3>
     <ul>
@@ -703,6 +857,10 @@ document.querySelector('.tabbar')!.addEventListener('click', (e) => {
 // ---------- はじめ ----------
 if (state.mode !== 'history') state.lastPatrol = state.mode;
 renderViews();
+$('data-source').className = `source ${dataSource.kind}`;
+$('data-source').textContent = dataSource.kind === 'geonicdb'
+  ? `実データ：GeonicDB から読み込み（犯罪 ${fmt.format(dataSource.crime)}件・天気 ${fmt.format(dataSource.weather)}件）`
+  : '実データ：控えのファイル（GeonicDB から読めませんでした）';
 // 左右のパネルを、題のカードの実際の高さのすぐ下から始める
 const titleCard = document.querySelector('.card.title') as HTMLElement;
 new ResizeObserver(() => document.body.style.setProperty('--title-h', `${titleCard.offsetHeight}px`)).observe(titleCard);
