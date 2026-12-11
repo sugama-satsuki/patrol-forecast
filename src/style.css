@@ -181,3 +181,6 @@ details.day .focus[aria-pressed='true'] { background: var(--accent); color: #fff
 .cross-pick select { flex: 1; min-width: 0; font: inherit; color: var(--text); padding: 4px 6px; border: 0; border-radius: 8px; background: var(--bg-sub); }
 .swap { border: 0; background: var(--bg-sub); border-radius: 6px; padding: 3px 8px; cursor: pointer; color: var(--text); }
 .cross-mode { margin-bottom: 8px; }
+.legend-title { margin: 0 0 4px; font-size: 12px; color: var(--text-muted); }
+.heat-legend { flex-wrap: wrap; gap: 4px 10px; }
+.heat-legend span { display: inline-flex; align-items: center; gap: 4px; }
