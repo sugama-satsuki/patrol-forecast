@@ -11,7 +11,7 @@
 - **地図**：町丁目ごとの見込みを柱の高さで、巡回の順番を番号と点線で、実際の被害を赤い点で出します。夜と深夜の時間帯は夜の地図にします。背景は白地図・詳しい地図・航空写真から選べます。
 - **見つかったパターン**：曜日・天気・気温・月の満ち欠けで、罪種ごとの件数がどれだけ増減するか（95% の幅つき）。
 - **過去のデータ**：2023〜2025年の実際の被害を、地域・年・罪種・時間帯・天気（雨の日／降らない日）で絞り、地図・月ごとの件数と雨の量・雨の日と降らない日の比較・曜日×時刻の表・町丁目の順位で見られます。
-- **GeonicDB**：犯罪の発生と日ごとの天気を NGSI-LD のエンティティ（`CrimeIncident`・`WeatherObserved`）にして登録できます。
+- **GeonicDB**：犯罪の発生と日ごとの天気を NGSI-LD のエンティティ（`CrimeIncident`・`WeatherObserved`）にして GeonicDB に入れ、画面は開くたびにそこから読みます。読めないときは、同じ内容の控えのファイル（`public/data/history.json` など）を読み、画面にそう出します。予測の計算結果（見込み・係数）はファイルから読みます。
 
 ## データ
 
@@ -46,12 +46,20 @@ python3 scripts/build.py     # データを取得して public/data と data/ngs
 npm run dev                  # 地図のキーは .env.local の VITE_GEOLONIA_API_KEY
 npm test && python3 -m unittest discover -s tests
 
-# GeonicDB に登録
-node scripts/load-geonicdb.mjs --dry-run
-GEONICDB_TOKEN=... node scripts/load-geonicdb.mjs
+# GeonicDB に登録（geonic CLI のプロファイルで）
+geonic import data/ngsi-ld/crime_incidents.jsonl -p <プロファイル>
+geonic import data/ngsi-ld/weather.jsonl -p <プロファイル>
+# トークンで送るなら
+GEONICDB_TOKEN=... GEONICDB_URL=https://playground.geonicdb.geolonia.com node scripts/load-geonicdb.mjs
 ```
 
-GitHub Pages に出すときは、リポジトリの Secrets に `VITE_GEOLONIA_API_KEY` を入れ、そのキーの許可する URL に `https://sugama-satsuki.github.io` を足します。
+### 画面が GeonicDB から読むしくみ
+
+- 入れ先：`https://playground.geonicdb.geolonia.com`（`VITE_GEONICDB_URL` で変えられます）
+- 画面は API キー（`VITE_GEONICDB_API_KEY`）を `/auth/nonce` と `/oauth/token` で 1 時間のトークンに換え、`/ngsi-ld/v1/entities?type=…&options=keyValues` を 1000 件ずつ読みます
+- API キーには「`CrimeIncident` と `WeatherObserved` の GET だけ」を許すポリシーを付け、使えるサイトを `https://sugama-satsuki.github.io` と手元（`http://localhost:5173`・`http://localhost:4173`）に絞っています。画面のプログラムに入るので、秘密ではなく「ここからしか使えない鍵」として扱います
+
+GitHub Pages に出すときは、リポジトリの Secrets に `VITE_GEOLONIA_API_KEY`（地図）と `VITE_GEONICDB_API_KEY`（GeonicDB）を入れます。地図のキーには許可する URL に `https://sugama-satsuki.github.io` を足します。
 
 ## 注意
 

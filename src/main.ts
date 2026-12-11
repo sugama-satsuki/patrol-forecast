@@ -18,6 +18,7 @@ import {
   type TypeCoef,
 } from './model';
 import { formatExpected, rankOf } from './format';
+import { fetchAllEntities, getToken, incidentsToHistory, INCIDENT_ATTRS, testMonthIncidents, WEATHER_ATTRS, weatherToSeries, type HistoryData } from './geonicdb';
 import { hashOf, modeFromHash, viewOf, type Mode, type View } from './view';
 import { countDays, dateOf, filterByWeather, filterHistory, monthlyCounts, monthlyRain, topDays, townCounts, weekHourCounts, type DayKind, type HistoryRow } from './history';
 import { boundsOf, columnPolygon, isNightBlock, type LngLat } from './geo';
@@ -37,15 +38,9 @@ interface Meta {
   observed: Record<string, { days: number; avg: number }>;
   sources: Record<string, string>;
   weatherMissing: Record<string, string[]>;
+  dataStart?: string;
 }
-interface History {
-  start: string;
-  end: string;
-  cities: string[];
-  excluded: { noDate: number; outOfRange: number; noCity: number };
-  labels: { place: string[]; detail: string[]; lock: string[]; town: string[] };
-  rows: HistoryRow[];
-}
+type History = HistoryData;
 interface TestDay { date: string; precip: number | null; tmax: number | null; missing?: string[]; ctx: Record<string, number> }
 interface WeatherData {
   start: string;
@@ -71,7 +66,23 @@ const load = <T>(f: string): Promise<T> => fetch(`${import.meta.env.BASE_URL}dat
   if (!r.ok) throw new Error(`${f} を読めませんでした`);
   return r.json() as Promise<T>;
 });
-const [meta, towns, ctxBt, ctxAll, baseBt, baseAll, testDays, testInc, history, weather] = await Promise.all([
+const GEONICDB_URL = ((import.meta.env.VITE_GEONICDB_URL as string | undefined) || 'https://playground.geonicdb.geolonia.com').replace(/\/$/, '');
+const GEONICDB_KEY = import.meta.env.VITE_GEONICDB_API_KEY as string | undefined;
+const TOKEN_STORE = 'patrol:geonicdb-token';
+
+async function geonicToken(fresh = false): Promise<string> {
+  try {
+    const c = JSON.parse(sessionStorage.getItem(TOKEN_STORE) ?? 'null') as { token: string; exp: number } | null;
+    if (!fresh && c && c.exp > Date.now()) return c.token;
+  } catch { /* 保存できない環境では毎回もらう */ }
+  const token = await getToken(GEONICDB_URL, GEONICDB_KEY!);
+  try { sessionStorage.setItem(TOKEN_STORE, JSON.stringify({ token, exp: Date.now() + 50 * 60000 })); } catch { /* 同上 */ }
+  return token;
+}
+
+const tokenPromise = GEONICDB_KEY ? geonicToken().catch((e: Error) => e) : null;
+
+const [meta, towns, ctxBt, ctxAll, baseBt, baseAll, testDays] = await Promise.all([
   load<Meta>('meta.json'),
   load<Town[]>('towns.json'),
   load<Record<string, TypeCoef>>('context_backtest.json'),
@@ -79,10 +90,44 @@ const [meta, towns, ctxBt, ctxAll, baseBt, baseAll, testDays, testInc, history, 
   load<Base>('base_backtest.json'),
   load<Base>('base_all.json'),
   load<Record<string, TestDay[]>>('test_days.json'),
-  load<Array<[number, number, number, number]>>('test_incidents.json'),
-  load<History>('history.json'),
-  load<WeatherData>('weather.json'),
 ]);
+
+interface DataSource { kind: 'geonicdb' | 'file'; crime: number; weather: number; reason?: string }
+
+/** 実績（犯罪の発生と天気）を GeonicDB から読む。読めなければ同じ内容の控えのファイルを読み、そのことを画面に出す */
+async function loadFacts(): Promise<{ history: History; weather: WeatherData; testInc: Array<[number, number, number, number]>; source: DataSource }> {
+  let reason = 'GeonicDB の鍵が設定されていません';
+  if (GEONICDB_KEY && tokenPromise) {
+    try {
+      const first = await tokenPromise;
+      if (first instanceof Error) throw first;
+      const read = (token: string) =>
+        Promise.all([
+          fetchAllEntities(GEONICDB_URL, token, 'CrimeIncident', INCIDENT_ATTRS),
+          fetchAllEntities(GEONICDB_URL, token, 'WeatherObserved', WEATHER_ATTRS),
+        ]);
+      const [ci, wo] = await read(first).catch(async () => read(await geonicToken(true)));
+      const start = meta.dataStart ?? '2023-01-01';
+      const h = incidentsToHistory(ci, { towns, types: meta.types, cities: Object.keys(meta.cityRegion), start, end: meta.dataEnd });
+      const w = weatherToSeries(wo, { start, end: meta.dataEnd, names: Object.fromEntries(Object.entries(meta.weatherPoints).map(([k, v]) => [k, v.name])) });
+      return {
+        history: h,
+        weather: { ...w, source: meta.sources.weather! },
+        testInc: testMonthIncidents(h.rows, start, meta.testMonth),
+        source: { kind: 'geonicdb', crime: ci.length, weather: wo.length },
+      };
+    } catch (e) {
+      reason = (e as Error).message;
+    }
+  }
+  const [history, weather, testInc] = await Promise.all([
+    load<History>('history.json'),
+    load<WeatherData>('weather.json'),
+    load<Array<[number, number, number, number]>>('test_incidents.json'),
+  ]);
+  return { history, weather, testInc, source: { kind: 'file', crime: meta.incidentsTotal, weather: Object.values(weather.regions)[0]!.precip.length * Object.keys(weather.regions).length, reason } };
+}
+const { history, weather, testInc, source: dataSource } = await loadFacts();
 
 const typeKeys = meta.types.map((t) => t.key);
 const typeLabel = Object.fromEntries(meta.types.map((t) => [t.key, t.label]));
@@ -690,7 +735,9 @@ function renderAbout(): void {
     <h3>振り返りのやり方</h3>
     <p>${meta.backtestTrainEnd.replaceAll('-', '/')} までのデータだけで学び、${monthLabel}の実際の被害と照らし合わせました。「救えたかもしれない人」は、巡回先で起きていた被害に、巡回で防げる割合（仮の値）を掛けた推定です。</p>
     <h3>GeonicDB</h3>
-    <p>犯罪の発生と日ごとの天気（3地点）は、NGSI-LD のエンティティ（CrimeIncident・WeatherObserved）として GeonicDB に登録できる形で作っています。出どころと位置の確かさを必ず持たせます。</p>
+    <p>犯罪の発生（CrimeIncident ${fmt.format(meta.incidentsTotal)}件）と日ごとの天気（WeatherObserved 3地点）を NGSI-LD のエンティティとして GeonicDB に入れ、画面を開くたびにそこから読んでいます。どのエンティティにも出どころ（source）を持たせ、位置には「町丁目の代表点」であること（locationPrecision）を付けています。</p>
+    <p>読み取りには、読み取りだけ・この2種類だけ・このサイトからだけに絞った API キーを使っています。予測のための計算結果（見込みや係数）は、GeonicDB ではなく、このサイトのファイルから読んでいます。</p>
+    <p>${dataSource.kind === 'geonicdb' ? `今回は GeonicDB から犯罪 ${fmt.format(dataSource.crime)}件・天気 ${fmt.format(dataSource.weather)}件を読みました。` : `今回は GeonicDB から読めなかったため（${esc(dataSource.reason ?? '')}）、同じ内容の控えのファイルを表示しています。`}</p>
     <pre>${esc(JSON.stringify(sample, null, 2))}</pre>
     <h3>限界</h3>
     <ul>
@@ -810,6 +857,10 @@ document.querySelector('.tabbar')!.addEventListener('click', (e) => {
 // ---------- はじめ ----------
 if (state.mode !== 'history') state.lastPatrol = state.mode;
 renderViews();
+$('data-source').className = `source ${dataSource.kind}`;
+$('data-source').textContent = dataSource.kind === 'geonicdb'
+  ? `実データ：GeonicDB から読み込み（犯罪 ${fmt.format(dataSource.crime)}件・天気 ${fmt.format(dataSource.weather)}件）`
+  : '実データ：控えのファイル（GeonicDB から読めませんでした）';
 // 左右のパネルを、題のカードの実際の高さのすぐ下から始める
 const titleCard = document.querySelector('.card.title') as HTMLElement;
 new ResizeObserver(() => document.body.style.setProperty('--title-h', `${titleCard.offsetHeight}px`)).observe(titleCard);

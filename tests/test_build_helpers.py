@@ -176,3 +176,24 @@ class MissingWeather(unittest.TestCase):
     def test_complete_day_reports_nothing(self):
         f, missing = build.day_features_filled("2025-12-09", self.W, tmax_fill=22.0)
         self.assertEqual((f["rain"], missing), (1.0, []))
+
+
+class NgsiIncident(unittest.TestCase):
+    BASE = {"type": "zitensyatou", "city": "那覇市", "town": "牧志１丁目", "date": "2025-12-05", "hour": 19,
+            "place": "道路上", "placeDetail": "駐車（輪）場", "lock": "施錠せず", "station": "那覇"}
+
+    def test_includes_place_detail_and_lock(self):
+        e = build.ngsi_incident(1, self.BASE, None)
+        self.assertEqual(e["placeDetail"]["value"], "駐車（輪）場")
+        self.assertEqual(e["lockStatus"]["value"], "施錠せず")
+
+    def test_unknown_values_are_left_out_not_null(self):
+        r = dict(self.BASE, hour=None, date=None, placeDetail=None, lock=None)
+        e = build.ngsi_incident(2, r, None)
+        for k in ("occurredHour", "occurredDate", "placeDetail", "lockStatus"):
+            self.assertNotIn(k, e)
+        self.assertNotIn(None, [v.get("value") for v in e.values() if isinstance(v, dict)])
+
+    def test_blank_lock_in_existing_column_is_kept_as_unknown(self):
+        e = build.ngsi_incident(3, dict(self.BASE, lock=""), None)
+        self.assertEqual(e["lockStatus"]["value"], "不明")

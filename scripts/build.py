@@ -405,13 +405,21 @@ def ngsi_incident(i, r, town):
         "id": eid,
         "type": "CrimeIncident",
         "crimeType": {"type": "Property", "value": dict(TYPES)[r["type"]]},
-        "occurredDate": {"type": "Property", "value": r["date"]},
-        "occurredHour": {"type": "Property", "value": r["hour"]},
         "address": {"type": "Property", "value": {"addressRegion": "沖縄県", "addressLocality": r["city"], "streetAddress": r["town"]}},
-        "placeCategory": {"type": "Property", "value": r["place"]},
-        "policeStation": {"type": "Property", "value": r["station"]},
+        "placeCategory": {"type": "Property", "value": r["place"] or "不明"},
+        "policeStation": {"type": "Property", "value": r["station"] or "不明"},
         "source": {"type": "Property", "value": "沖縄県警察 犯罪発生情報（オープンデータ）"},
     }
+    # 分からない値は項目ごと出さない（NGSI-LD の Property は null を持てない）
+    if r["date"]:
+        e["occurredDate"] = {"type": "Property", "value": r["date"]}
+    if r["hour"] is not None:
+        e["occurredHour"] = {"type": "Property", "value": r["hour"]}
+    # 罪種によって列が無いもの（None）は出さない。列があって空なら「不明」
+    if r.get("placeDetail") is not None:
+        e["placeDetail"] = {"type": "Property", "value": r["placeDetail"] or "不明"}
+    if r.get("lock") is not None:
+        e["lockStatus"] = {"type": "Property", "value": r["lock"] or "不明"}
     if town:
         e["location"] = {"type": "GeoProperty", "value": {"type": "Point", "coordinates": [town["lng"], town["lat"]]}}
         e["locationPrecision"] = {"type": "Property", "value": "町丁目の代表点（発生地点そのものではない）"}
@@ -524,6 +532,7 @@ def main():
         "cityRegion": {c: region_of(c) for c in cities},
         "weatherPoints": WEATHER_POINTS,
         "backtestTrainEnd": BACKTEST_TRAIN_END,
+        "dataStart": DATA_START,
         "dataEnd": DATA_END,
         "incidentsTotal": len(rows),
         "incidentsUnmatchedTown": unmatched,
