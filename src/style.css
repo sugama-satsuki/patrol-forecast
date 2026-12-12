@@ -64,7 +64,7 @@ body.dark #map { background: #10161d; }
 .facts dt { font-size: 11px; color: var(--text-muted); }
 .facts dd { font-weight: 700; white-space: nowrap; }
 .views { margin: 8px 0 6px; }
-.views button { font-size: 13px; padding: 6px 2px; white-space: nowrap; }
+.views button { flex: 1 1 auto; font-size: 12px; padding: 6px 4px; white-space: nowrap; letter-spacing: -0.02em; }
 .views button[aria-pressed='true'] { color: var(--accent); }
 .field-hint.lead { margin: 0 0 4px; font-size: 13px; }
 
@@ -205,3 +205,20 @@ details.day .focus[aria-pressed='true'] { background: var(--accent); color: #fff
 .funnel .bar { height: 8px; background: var(--bg-sub); border-radius: 4px; overflow: hidden; }
 .funnel .bar > span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
 .funnel .n { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+.headline { background: var(--accent-soft); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
+.headline p { margin: 0; }
+.headline-lead, .headline-sub { font-size: 14px; font-weight: 700; }
+.headline-value { font-size: 40px; font-weight: 800; line-height: 1.1; color: var(--accent); font-variant-numeric: tabular-nums; }
+.headline-value small { font-size: 18px; margin-left: 2px; }
+.headline .small { margin-top: 6px; }
+.kpi.wide { grid-column: 1 / -1; }
+.kpi-value.small-value { font-size: 14px; line-height: 1.5; }
+.town-detail { border-left: 3px solid var(--accent); padding-left: 10px; }
+.town-detail h4 { font-size: 12px; margin: 8px 0 4px; color: var(--text-muted); }
+.town-detail .bars li.now span:first-child { font-weight: 700; }
+.town-hint { margin-top: 8px; }
+.spots button[aria-pressed="true"], .bars.towns button[aria-pressed="true"] { background: var(--accent-soft); border-radius: 8px; }
+.recent { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+.recent li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--bg-sub-strong); }
+.recent li span { color: var(--text-muted); font-variant-numeric: tabular-nums; }

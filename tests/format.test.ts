@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { formatExpected, rankOf } from '../src/format';
+import { compareWithFixed, formatExpected, rankOf, timesOver } from '../src/format';
 
 describe('見込みの件数の書き方', () => {
   test('柱の高さが違う町丁目は、吹き出しの数字も違って見える（小さな値を 0.00 に丸めない）', () => {
@@ -23,5 +23,27 @@ describe('見込みの順位', () => {
     expect(rank.get(1)).toBe(2);
     expect(rank.get(3)).toBe(2);
     expect(rank.get(4)).toBe(4);
+  });
+});
+
+describe('くじ引きと比べて何倍か（見出しの数字）', () => {
+  test('データで選んだ巡回先の被害を、くじ引きの期待値で割り、小数1けたで出す', () => {
+    expect(timesOver(30, 5.4)).toBe(5.6);
+    expect(timesOver(105, 53)).toBe(2);
+  });
+  test('くじ引きの期待値が 0 のときは倍数を出さない（0 で割らない）', () => {
+    expect(timesOver(3, 0)).toBeNull();
+  });
+});
+
+describe('多発地点を毎回まわる場合との差の書き方', () => {
+  test('差が多発地点の 1 割未満なら「ほぼ同じ」と書く', () => {
+    expect(compareWithFixed(30, 31)).toBe('ほぼ同じ（1人少ない）');
+    expect(compareWithFixed(105, 107)).toBe('ほぼ同じ（2人少ない）');
+    expect(compareWithFixed(20, 20)).toBe('ほぼ同じ（同じ人数）');
+  });
+  test('1 割以上の差があれば、何人多いか少ないかを書く', () => {
+    expect(compareWithFixed(40, 30)).toBe('10人多い');
+    expect(compareWithFixed(20, 30)).toBe('10人少ない');
   });
 });

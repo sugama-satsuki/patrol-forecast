@@ -16,3 +16,16 @@ export function rankOf(risks: Map<number, number>): Map<number, number> {
   });
   return out;
 }
+
+/** model が base の何倍か（小数1けた）。base が 0 以下なら null */
+export function timesOver(model: number, base: number): number | null {
+  if (base <= 0) return null;
+  return Math.round((model / base) * 10) / 10;
+}
+
+/** 多発地点を毎回まわる場合（fixed）と比べた差。差が fixed の 1 割未満なら「ほぼ同じ」 */
+export function compareWithFixed(model: number, fixed: number): string {
+  const d = Math.round(model - fixed);
+  const diff = d === 0 ? '同じ人数' : `${Math.abs(d)}人${d > 0 ? '多い' : '少ない'}`;
+  return Math.abs(model - fixed) < Math.max(fixed, 1) * 0.1 ? `ほぼ同じ（${diff}）` : diff;
+}

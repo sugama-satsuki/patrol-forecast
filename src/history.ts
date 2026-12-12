@@ -233,3 +233,43 @@ export function heatBins(max: number, mode: 'count' | 'perDay'): Array<{ bin: nu
   }
   return out;
 }
+
+export interface TownProfile {
+  total: number;
+  /** 罪種の番号ごとの件数 */
+  byType: number[];
+  /** 時間帯（0:深夜 1:午前 2:午後 3:夜）ごとの件数。時刻不明は入れない */
+  byBlock: [number, number, number, number];
+  unknownHour: number;
+  byYear: Array<{ year: number; n: number }>;
+  /** 新しい順 */
+  recent: HistoryRow[];
+}
+
+/** 町丁目ひとつの過去の被害。untilDay を渡すと、その日（開始日からの日数）までの被害だけを数える */
+export function townProfile(
+  rows: HistoryRow[],
+  town: number,
+  o: { start: string; types: number; untilDay?: number; recent?: number },
+): TownProfile {
+  const list = rows.filter((r) => r[1] === town && (o.untilDay == null || r[2] <= o.untilDay));
+  const byType = Array.from({ length: o.types }, () => 0);
+  const byBlock: [number, number, number, number] = [0, 0, 0, 0];
+  const years = new Map<number, number>();
+  let unknownHour = 0;
+  for (const r of list) {
+    byType[r[4]] = (byType[r[4]] ?? 0) + 1;
+    if (r[3] < 0) unknownHour += 1;
+    else byBlock[Math.floor(r[3] / 6)] += 1;
+    const y = Number(dateOf(o.start, r[2]).slice(0, 4));
+    years.set(y, (years.get(y) ?? 0) + 1);
+  }
+  return {
+    total: list.length,
+    byType,
+    byBlock,
+    unknownHour,
+    byYear: [...years.entries()].sort((a, b) => a[0] - b[0]).map(([year, n]) => ({ year, n })),
+    recent: [...list].sort((a, b) => b[2] - a[2] || b[3] - a[3]).slice(0, o.recent ?? 5),
+  };
+}

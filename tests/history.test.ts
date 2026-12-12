@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import fs from 'node:fs';
-import { crossTab, dateOf, filterHistory, monthlyCounts, townCounts, type HistoryRow } from '../src/history';
+import { crossTab, dateOf, filterHistory, monthlyCounts, townCounts, townProfile, type HistoryRow } from '../src/history';
 
 // [市区町村, 町丁目(-1=代表点なし), 開始日からの日数, 時(-1=不明), 罪種]
 const rows: HistoryRow[] = [
@@ -102,5 +102,34 @@ describe('過去の記録：公開データとの突き合わせ', () => {
       expect(h >= -1 && h <= 23).toBe(true);
       expect(t >= 0 && t < meta.types.length).toBe(true);
     }
+  });
+});
+
+describe('なぜここか：町丁目ひとつの過去の被害', () => {
+  // [市区町村, 町丁目, 日, 時, 罪種]
+  const rows: HistoryRow[] = [
+    [0, 7, 0, 20, 0],
+    [0, 7, 10, 21, 1],
+    [0, 7, 400, 3, 0],
+    [0, 7, 800, -1, 2],
+    [0, 8, 5, 20, 0],
+    [0, 7, 1000, 19, 0],
+  ];
+  test('その町丁目の被害だけを数え、罪種・時間帯・年ごとに分ける', () => {
+    const p = townProfile(rows, 7, { start: '2023-01-01', types: 3 });
+    expect(p.total).toBe(5);
+    expect(p.byType).toEqual([3, 1, 1]);
+    expect(p.byBlock).toEqual([1, 0, 0, 3]);
+    expect(p.unknownHour).toBe(1);
+    expect(p.byYear).toEqual([{ year: 2023, n: 2 }, { year: 2024, n: 1 }, { year: 2025, n: 2 }]);
+  });
+  test('最近の被害を新しい順に出す', () => {
+    const p = townProfile(rows, 7, { start: '2023-01-01', types: 3, recent: 2 });
+    expect(p.recent.map((r) => r[2])).toEqual([1000, 800]);
+  });
+  test('振り返りでは、学びに使った日までの被害だけを数える（照らし合わせる月を混ぜない）', () => {
+    const p = townProfile(rows, 7, { start: '2023-01-01', types: 3, untilDay: 900 });
+    expect(p.total).toBe(4);
+    expect(p.recent[0]![2]).toBe(800);
   });
 });
