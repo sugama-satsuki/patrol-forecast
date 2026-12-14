@@ -308,3 +308,15 @@ details.explain[open] summary { margin-bottom: 4px; }
 .tagh { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); vertical-align: 1px; }
 details.est-more { margin-top: 18px; }
 details.est-more .kpi { margin-bottom: 8px; }
+.score-range { margin-top: 2px !important; font-size: 13px; font-weight: 700; color: var(--accent); }
+.score.few .score-value { color: var(--text-muted); }
+.few-note { margin-top: 8px !important; background: var(--bg-card); border-left: 3px solid var(--danger); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; color: var(--text-muted); }
+.few-note b { display: block; font-size: 13.5px; color: var(--danger); margin-bottom: 2px; }
+table.months { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+table.months th, table.months td { padding: 4px 4px; text-align: right; border-bottom: 1px solid var(--bg-sub-strong); white-space: nowrap; }
+table.months thead th { font-size: 11px; font-weight: 600; color: var(--text-muted); }
+table.months tbody th { text-align: left; font-weight: 600; }
+table.months td.model { font-weight: 700; color: var(--accent); }
+table.months td.times { font-weight: 700; }
+table.months tr.now { background: var(--accent-soft); }
+table.months tr.few td, table.months tr.few th { color: var(--text-muted); font-weight: 400; }

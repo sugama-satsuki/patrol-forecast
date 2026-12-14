@@ -8,3 +8,4 @@ node_modules/
 dist/
 .env.local
 .lint-passed
+data/backtest/
