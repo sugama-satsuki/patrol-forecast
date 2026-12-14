@@ -192,7 +192,7 @@ function seg(name: string, items: Array<{ v: string; label: string }>, cur: stri
 }
 
 const modeHint: Record<Mode, string> = {
-  review: `この提案を巡回に使っていいかを判断するための成績です。${monthLabel}（公開されている最新の月）の実際の被害で、提案どおりに回っていたらどれだけ押さえられたかを確かめました。`,
+  review: `この提案を巡回に使っていいかの成績です。提案どおりに回っていたら、${monthLabel}（公開されている最新の月）の被害をどれだけ押さえられたかを確かめました。`,
   plan: '日付・時間帯を選ぶと、今日の巡回先と回る順番を提案します。',
   history: `巡回先がなぜ選ばれたかを、${history.start.slice(0, 4)}〜${history.end.slice(0, 4)}年の実際の被害で確かめます。予測は入っていません。`,
 };
@@ -367,6 +367,13 @@ function routeList(order: number[], risks: Map<number, number>, base: Base, mult
     .join('')}</ol>`;
 }
 
+function routeChips(order: number[], hitTowns: Set<number>): string {
+  if (order.length === 0) return '<p class="muted small">この時間帯に見込みのある町丁目がありません。</p>';
+  return `<ol class="chips-route">${order
+    .map((id, i) => `<li><button type="button" data-town="${id}" aria-pressed="${state.focusTown === id}" class="${hitTowns.has(id) ? 'hit' : ''}"><span class="no">${i + 1}</span><span class="nm">${esc(townsById.get(id)!.name)}</span>${hitTowns.has(id) ? '<span class="tagh" aria-label="被害あり"></span>' : ''}</button></li>`)
+    .join('')}</ol>`;
+}
+
 function weatherText(d: TestDay): string {
   const p = d.precip == null ? '降水 欠測（雨なしとして計算）' : `降水 ${d.precip}mm`;
   const t = d.tmax == null ? '最高気温 欠測（月の平均で計算）' : `最高 ${d.tmax}℃`;
@@ -411,7 +418,7 @@ let lastHistSentence = '';
 
 /** 選んでいる町丁目が巡回先に入っていれば、その過去の被害を出す */
 function focusIn(order: number[]): string {
-  if (state.focusTown == null || !order.includes(state.focusTown)) return '<p class="small muted town-hint">巡回先を押すと、その町丁目の過去の被害（なぜ選ばれたか）が出ます。</p>';
+  if (state.focusTown == null || !order.includes(state.focusTown)) return '';
   return townDetail(state.focusTown);
 }
 
@@ -446,55 +453,49 @@ function render(): void {
     const chosen = new Set(order);
     const hitTowns = new Set(list.filter((x) => chosen.has(x.t)).map((x) => x.t));
     view = { risks, order, incidents: list, ids, mult: day.mult, base: baseBt };
-    const max = Math.max(ev.actualTotal, 1);
-    const bar = (name: string, v: number, cls = '') =>
-      `<li class="${cls}"><span>${name}</span><span class="bar"><span style="width:${(v / max) * 100}%"></span></span><span class="n">${v % 1 ? v.toFixed(1) : fmt.format(v)}人</span></li>`;
-    $('results-for').textContent = `${state.city}・${monthLabel}の成績・毎日、時間帯ごとに ${state.k} か所を巡回した場合`;
+    $('results-for').textContent = `${state.city}・${monthLabel}・毎日、時間帯ごとに ${state.k} か所を巡回した場合`;
     const times = timesOver(ev.modelHits, ev.randomExpected);
-    const randomText = ev.randomExpected % 1 ? ev.randomExpected.toFixed(1) : fmt.format(ev.randomExpected);
+    const num = (v: number) => (v % 1 ? v.toFixed(1) : fmt.format(v));
     const cmp = compareWithFixed(ev.modelHits, ev.fixedHits);
     const near = cmp.startsWith('ほぼ同じ');
+    const max = Math.max(ev.modelHits, ev.fixedHits, ev.randomExpected, 1);
+    const row = (name: string, v: number, cls: string) =>
+      `<li class="${cls}"><span class="nm">${name}</span><span class="bar"><span style="width:${(v / max) * 100}%"></span></span><span class="n">${num(v)}<small>人</small></span></li>`;
     const hits = list.filter((x) => chosen.has(x.t));
     const isBest = best != null && best.date === day.date && best.block === state.block;
     const slotOptions = [...ev.slots]
       .sort((a, b) => a.date.localeCompare(b.date) || a.block - b.block)
       .map((x) => `<option value="${x.date}|${x.block}" ${x.date === day.date && x.block === state.block ? 'selected' : ''}>${dateLabel(x.date)} ${BLOCK_SHORT[x.block]}：被害 ${x.actual}件・巡回先で ${x.model}件</option>`)
       .join('');
+    const avg = ev.slots.length ? `${monthLabel}の平均は、被害のあった時間帯ひとつあたり ${(ev.actualTotal / ev.slots.length).toFixed(1)}件中 ${(ev.modelHits / ev.slots.length).toFixed(1)}件です。` : '';
     html = `
-      <section class="headline">
-        <p class="headline-lead">データで巡回先を選ぶと、くじ引きより</p>
-        <p class="headline-value">${times == null ? '-' : `約${times}`}<small>倍</small></p>
-        <p class="headline-sub">の被害地点を押さえていました <span class="tag calc">実データで検証</span></p>
-        <dl class="stats">
-          <div><dt>巡回先・その時間帯で起きた被害</dt><dd>${fmt.format(ev.modelHits)}<small>人</small></dd></div>
-          <div><dt>くじ引きで選んだ場合</dt><dd>${randomText}<small>人</small></dd></div>
-          <div><dt>${esc(state.city)}で起きた被害 ${TAG.fact}</dt><dd>${fmt.format(ev.actualTotal)}<small>人</small></dd></div>
-        </dl>
-        <p class="headline-note">巡回先は ${meta.backtestTrainEnd.replaceAll('-', '/')} までのデータだけで予測して選び、${monthLabel}に実際に起きた被害と照らし合わせました。1件＝被害に遭った1人です。</p>
-      </section>
-      <div class="block">
-        <h3>回り方で比べる（巡回先で起きていた被害）</h3>
-        <ul class="bars">
-          ${bar('この提案（データで選ぶ）', ev.modelHits)}
-          ${bar('過去の多発地点を毎回まわる', ev.fixedHits, 'base')}
-          ${bar('データを使わず回る（くじ引きの期待値）', ev.randomExpected, 'base')}
+      <section class="score">
+        <p class="score-lead">データで巡回先を選ぶと、くじ引きの</p>
+        <p class="score-value">${times == null ? '-' : `約${times}`}<small>倍</small> <span class="tag calc">実データで検証</span></p>
+        <p class="score-q">${esc(state.city)}で起きた被害 <b>${fmt.format(ev.actualTotal)}人</b>${TAG.fact} のうち、巡回先で起きていたのは</p>
+        <ul class="compare">
+          ${row('この提案（データで選ぶ）', ev.modelHits, 'model')}
+          ${row('過去の多発地点を毎回まわる', ev.fixedHits, 'fixed')}
+          ${row('くじ引きで選ぶ（期待値）', ev.randomExpected, 'random')}
         </ul>
-        <div class="finding">
-          <p><b>過去の多発地点を毎回まわるのと${near ? `、${cmp}` : `比べて ${cmp}`}</b></p>
-          <p>${near
-            ? 'この提案は天気・曜日・月の満ち欠けに合わせて巡回先を変えていますが、成績はほとんど変わりませんでした。効いているのは、過去の被害のデータを使うことです。'
-            : 'この提案は天気・曜日・月の満ち欠けに合わせて巡回先を変えています。この地域・か所数では、多発地点を毎回まわる場合と差が出ました。'}</p>
-        </div>
-      </div>
-      <div class="block">
-        <h3>例：${dateLabel(day.date)} ${BLOCKS[state.block]}</h3>
-        <p class="note">${isBest ? '巡回先で起きていた被害が<b>最も多かった</b>日・時間帯です（いちばん良かった例）。' : '選んだ日・時間帯です。'}${ev.slots.length ? `${monthLabel}全体では、被害のあった時間帯ひとつあたり平均 <b>${(ev.actualTotal / ev.slots.length).toFixed(1)}件</b>のうち <b>${(ev.modelHits / ev.slots.length).toFixed(1)}件</b>が巡回先で起きていました。` : ''}ほかの日・時間帯も選べます。</p>
+        <p class="finding"><b>多発地点を毎回まわるのと${near ? `${cmp}` : `比べて ${cmp}`}</b>${near
+          ? '天気・曜日・月の満ち欠けに合わせても、成績はほとんど変わりません。効いているのは過去の被害のデータです。'
+          : 'この地域・か所数では、天気・曜日・月の満ち欠けに合わせると差が出ました。'}</p>
+        <p class="score-note">${meta.backtestTrainEnd.replaceAll('-', '/')} までのデータだけで巡回先を選び、${monthLabel}の実際の被害と照らし合わせました。1件＝被害に遭った1人です。</p>
+      </section>
+      <section class="block example">
+        <h3>例でみる</h3>
         <select id="review-slot" aria-label="例にする日・時間帯">${slotOptions}</select>
-        <p class="example-sum">この時間帯に${esc(state.city)}で起きた被害 <b>${list.length}件</b>のうち、巡回先 ${state.k}か所の中で起きていたのは <b>${hits.length}件</b>${TAG.fact}</p>
-        ${hits.length ? `<ul class="example-hits">${hits.map((x) => `<li><span class="dot"></span><b>${esc(townsById.get(x.t)!.name)}</b>：${esc(typeLabel[x.type!] ?? '')}</li>`).join('')}</ul>` : ''}
-        <p class="note">地図の赤い点が実際の被害、番号が巡回先です。${weatherText(day)}。</p>
-        ${routeList(order, risks, baseBt, day.mult, hitTowns)}
-      </div>
+        <div class="example-card">
+          <p class="example-when">${dateLabel(day.date)} ${BLOCKS[state.block]}${isBest ? '<span class="best">いちばん良かった例</span>' : ''}</p>
+          <p class="example-frac"><span>被害</span><b>${list.length}</b><span>件のうち、巡回先で</span><b class="hit">${hits.length}</b><span>件</span>${TAG.fact}</p>
+          ${hits.length ? `<ul class="example-hits">${hits.map((x) => `<li><span class="dot"></span><b>${esc(townsById.get(x.t)!.name)}</b>${esc(typeLabel[x.type!] ?? '')}</li>`).join('')}</ul>` : ''}
+          <p class="note">${avg}${weatherText(day)}。</p>
+        </div>
+        <h4 class="route-h">この時間帯の巡回先 ${order.length}か所 <span class="small muted"><span class="tagh"></span>＝被害あり・押すと、なぜ選ばれたかが出ます</span></h4>
+        ${routeChips(order, hitTowns)}
+        <p class="note">地図の赤い点が実際の被害、番号が巡回先です。</p>
+      </section>
       ${focusIn(order)}
       <details class="more est-more" id="est-more" ${state.estOpen ? 'open' : ''}>
         <summary>参考：救えたかもしれない人（推定）</summary>
