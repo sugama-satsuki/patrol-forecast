@@ -190,7 +190,7 @@ export function evaluateMonth(args: {
   townIds: number[];
   k: number;
   fixedTop: number[];
-}): { actualTotal: number; modelHits: number; fixedHits: number; randomExpected: number; daily: DayEval[] } {
+}): { actualTotal: number; modelHits: number; fixedHits: number; randomExpected: number; daily: DayEval[]; slots: SlotEval[] } {
   const { base, days, incidents, townIds, k, fixedTop } = args;
   const idSet = new Set(townIds);
   const fixedSet = new Set(fixedTop.slice(0, k));
@@ -204,6 +204,7 @@ export function evaluateMonth(args: {
   let modelHits = 0;
   let fixedHits = 0;
   const daily: DayEval[] = [];
+  const slots: SlotEval[] = [];
   for (const day of days) {
     let dm = 0, df = 0, da = 0;
     for (let b = 0; b < 4; b++) {
@@ -211,17 +212,29 @@ export function evaluateMonth(args: {
       da += list.length;
       if (list.length === 0) continue;
       const chosen = new Set(pickTopK(blockRisks(base, day.mult, b, townIds), k));
+      let sm = 0;
       for (const x of list) {
-        if (chosen.has(x.t)) dm++;
+        if (chosen.has(x.t)) sm++;
         if (fixedSet.has(x.t)) df++;
       }
+      dm += sm;
+      slots.push({ date: day.date, block: b, actual: list.length, model: sm });
     }
     modelHits += dm;
     fixedHits += df;
     daily.push({ date: day.date, actual: da, model: dm, fixed: df });
   }
   const n = idSet.size;
-  return { actualTotal: inArea.length, modelHits, fixedHits, randomExpected: n ? (inArea.length * Math.min(k, n)) / n : 0, daily };
+  return { actualTotal: inArea.length, modelHits, fixedHits, randomExpected: n ? (inArea.length * Math.min(k, n)) / n : 0, daily, slots };
+}
+
+/** 被害のあった日・時間帯ひとつの成績 */
+export interface SlotEval { date: string; block: number; actual: number; model: number }
+
+/** 巡回先で起きた被害が最も多い日・時間帯（同じなら被害の多い方、さらに同じなら早い方） */
+export function bestSlot(slots: SlotEval[]): SlotEval | null {
+  const sorted = [...slots].sort((a, b) => b.model - a.model || b.actual - a.actual || a.date.localeCompare(b.date) || a.block - b.block);
+  return sorted[0] ?? null;
 }
 
 /** 救えたかもしれない人（提案先の被害件数 × 防げる割合の仮定） */

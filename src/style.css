@@ -210,18 +210,11 @@ details.day .focus[aria-pressed='true'] { background: var(--accent); color: #fff
 .funnel .bar > span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
 .funnel .n { font-variant-numeric: tabular-nums; font-weight: 600; }
 
-.headline { background: var(--accent-soft); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
-.headline p { margin: 0; }
-.headline-lead, .headline-sub { font-size: 14px; font-weight: 700; }
-.headline-value { font-size: 40px; font-weight: 800; line-height: 1.1; color: var(--accent); font-variant-numeric: tabular-nums; }
-.headline-value small { font-size: 18px; margin-left: 2px; }
-.headline .small { margin-top: 6px; }
 .kpi.wide { grid-column: 1 / -1; }
 .kpi-value.small-value { font-size: 14px; line-height: 1.5; }
 .town-detail { border-left: 3px solid var(--accent); padding-left: 10px; }
 .town-detail h4 { font-size: 12px; margin: 8px 0 4px; color: var(--text-muted); }
 .town-detail .bars li.now span:first-child { font-weight: 700; }
-.town-hint { margin-top: 8px; }
 .spots button[aria-pressed="true"], .bars.towns button[aria-pressed="true"] { background: var(--accent-soft); border-radius: 8px; }
 .recent { list-style: none; margin: 0; padding: 0; font-size: 12px; }
 .recent li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--bg-sub-strong); }
@@ -239,12 +232,6 @@ details.explain summary { cursor: pointer; color: var(--accent); font-weight: 60
 details.explain summary::before { content: 'ⓘ '; }
 details.explain[open] summary { margin-bottom: 4px; }
 
-.headline-note { margin-top: 8px !important; font-size: 12px; color: var(--text-muted); }
-.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
-.stats div { background: var(--bg-card); border-radius: 8px; padding: 6px 8px; }
-.stats dt { font-size: 11px; color: var(--text-muted); line-height: 1.35; }
-.stats dd { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.stats dd small { font-size: 12px; font-weight: 600; margin-left: 1px; }
 #results-body > .kpi.est { margin-top: 8px; }
 
 .spots-head { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-muted); padding: 0 8px 4px; }
@@ -272,3 +259,52 @@ details.explain[open] summary { margin-bottom: 4px; }
 .popup .bd .n { white-space: nowrap; }
 .popup.below { transform: translate(-50%, 14px); }
 .popup.below::after { bottom: auto; top: -7px; }
+
+/* 予測の成績 */
+
+.score { background: var(--accent-soft); border-radius: 12px; padding: 14px; }
+.score p { margin: 0; }
+.score-lead { font-size: 13px; font-weight: 700; }
+.score-value { font-size: 44px; font-weight: 800; line-height: 1.05; color: var(--accent); font-variant-numeric: tabular-nums; display: flex; align-items: baseline; gap: 6px; }
+.score-value small { font-size: 18px; margin-left: -4px; }
+.score-value .tag { font-size: 11px; align-self: center; }
+.score-q { margin-top: 12px !important; font-size: 13px; }
+.compare { margin-top: 8px; display: grid; gap: 8px; }
+.compare li { display: grid; grid-template-columns: 1fr auto; grid-template-areas: 'nm n' 'bar bar'; gap: 2px 8px; align-items: baseline; }
+.compare .nm { grid-area: nm; font-size: 13px; }
+.compare .n { grid-area: n; font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.compare .n small { font-size: 12px; font-weight: 600; margin-left: 1px; }
+.compare .bar { grid-area: bar; height: 12px; border-radius: 6px; background: var(--bg-card); overflow: hidden; }
+.compare .bar span { display: block; height: 100%; border-radius: 6px; background: var(--bar-neutral); }
+.compare .model .nm { font-weight: 700; }
+.compare .model .n { color: var(--accent); }
+.compare .model .bar span { background: var(--accent); }
+.finding { margin-top: 12px !important; background: var(--bg-card); border-left: 3px solid var(--warn); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; color: var(--text-muted); }
+.finding b { display: block; font-size: 13.5px; color: var(--text); margin-bottom: 2px; }
+.score-note { margin-top: 10px !important; font-size: 11.5px; color: var(--text-muted); }
+
+.example h3 { margin-bottom: 6px; }
+#review-slot { margin-bottom: 8px; font-size: 12.5px; }
+.example-card { border: 1px solid var(--bg-sub-strong); border-radius: 10px; padding: 10px 12px; }
+.example-card p { margin: 0; }
+.example-when { font-size: 14px; font-weight: 700; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.example-when .best { font-size: 11px; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 1px 6px; }
+.example-frac { margin-top: 4px !important; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; font-size: 13px; }
+.example-frac b { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.example-frac b.hit { color: var(--danger); }
+.example-hits { display: grid; gap: 3px; margin: 6px 0 2px; font-size: 12.5px; }
+.example-hits li { display: flex; align-items: center; gap: 6px; }
+.example-hits b { margin-right: 4px; }
+.example-hits .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex: none; }
+.example-card .note { margin: 6px 0 0; font-size: 11.5px; }
+.route-h { font-size: 13px; margin: 12px 0 6px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.route-h .small { font-weight: 400; font-size: 11.5px; }
+.chips-route { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.chips-route button { width: 100%; display: flex; align-items: center; gap: 6px; border: 0; background: var(--bg-sub); color: inherit; border-radius: 8px; padding: 5px 6px; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.chips-route button:hover, .chips-route button:focus-visible { background: var(--bg-sub-strong); }
+.chips-route button[aria-pressed='true'] { background: var(--accent-soft); }
+.chips-route .no { width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: #fff; display: grid; place-items: center; font-size: 11px; font-weight: 700; flex: none; }
+.chips-route .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.tagh { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); vertical-align: 1px; }
+details.est-more { margin-top: 18px; }
+details.est-more .kpi { margin-bottom: 8px; }
