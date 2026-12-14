@@ -10,6 +10,7 @@
     <p id="map-error" class="map-error" role="alert" hidden></p>
     <nav class="card basemap segmented" id="basemap" aria-label="背景地図"></nav>
     <div id="tooltip" class="tooltip" hidden></div>
+    <div id="popup" class="popup" role="dialog" aria-label="地図で押した場所の内訳" hidden></div>
 
     <header class="card title">
       <h1>犯罪データとパトロール（沖縄）</h1>
@@ -27,8 +28,10 @@
     </aside>
 
     <aside class="card panel right" id="results" aria-labelledby="results-title" aria-live="polite">
-      <h2 id="results-title">結果</h2>
-      <p class="results-for" id="results-for"></p>
+      <div class="results-head">
+        <h2 id="results-title">結果</h2>
+        <p class="results-for" id="results-for"></p>
+      </div>
       <div id="results-body"></div>
       <details class="more" id="patterns">
         <summary>参考：天気・月の満ち欠け・曜日で件数はどう変わるか</summary>

@@ -21,6 +21,7 @@ export interface MachMap {
   flyTo(options: object): void;
   queryRenderedFeatures(point: [number, number], options?: { layers?: string[] }): Array<{ layer?: { id: string }; properties: Record<string, unknown> }>;
   getCanvas(): HTMLCanvasElement;
+  project(lngLat: [number, number]): { x: number; y: number };
   resize(): void;
 }
 
