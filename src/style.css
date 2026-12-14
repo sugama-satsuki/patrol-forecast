@@ -272,3 +272,15 @@ details.explain[open] summary { margin-bottom: 4px; }
 .popup .bd .n { white-space: nowrap; }
 .popup.below { transform: translate(-50%, 14px); }
 .popup.below::after { bottom: auto; top: -7px; }
+
+/* 予測の成績 */
+.finding { margin-top: 10px; background: var(--bg-sub); border-left: 3px solid var(--warn); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; }
+.finding p + p { margin-top: 4px; color: var(--text-muted); }
+.finding b { font-size: 13.5px; }
+#review-slot { margin: 2px 0 8px; font-size: 12.5px; }
+.example-sum { font-size: 13px; margin-bottom: 6px; }
+.example-hits { display: grid; gap: 3px; margin-bottom: 6px; font-size: 12.5px; }
+.example-hits li { display: flex; align-items: center; gap: 6px; }
+.example-hits .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex: none; }
+details.est-more { margin-top: 18px; }
+details.est-more .kpi { margin-bottom: 8px; }

@@ -4,6 +4,7 @@ import {
   contextMultipliers,
   dayFeatures,
   estimateSaved,
+  bestSlot,
   evaluateMonth,
   moonIllumination,
   orderRoute,
@@ -159,6 +160,9 @@ const state = {
   block: 3,
   deter: 0.25,
   reviewDate: '',
+  reviewPinned: false,
+  planBlock: 3,
+  estOpen: false,
   planDate: today,
   weather: 'dry' as (typeof WEATHERS)[number]['key'],
   tmax: 22,
@@ -188,7 +192,7 @@ function seg(name: string, items: Array<{ v: string; label: string }>, cur: stri
 }
 
 const modeHint: Record<Mode, string> = {
-  review: `データで巡回先を選んでいたら、${monthLabel}（公開されている最新の月）の被害をどれだけ押さえられたかを、実際の被害と照らし合わせます。`,
+  review: `この提案を巡回に使っていいかを判断するための成績です。${monthLabel}（公開されている最新の月）の実際の被害で、提案どおりに回っていたらどれだけ押さえられたかを確かめました。`,
   plan: '日付・時間帯を選ぶと、今日の巡回先と回る順番を提案します。',
   history: `巡回先がなぜ選ばれたかを、${history.start.slice(0, 4)}〜${history.end.slice(0, 4)}年の実際の被害で確かめます。予測は入っていません。`,
 };
@@ -196,8 +200,10 @@ const modeField = () => `<p class="field-hint lead">${modeHint[state.mode]}</p>`
 
 function setMode(mode: Mode): void {
   if (mode === state.mode) return;
+  if (state.mode === 'plan') state.planBlock = state.block;
   state.mode = mode;
   state.focusTown = null;
+  if (mode === 'plan') state.block = state.planBlock;
   if (location.hash !== hashOf(mode)) window.history.replaceState(null, '', hashOf(mode));
   renderViews();
   $('patterns').hidden = mode === 'history';
@@ -273,15 +279,8 @@ function renderHistoryForm(): void {
     </div>`;
 }
 
-function renderForm(evalRes: ReturnType<typeof evaluateMonth>): void {
-  const days = regionDays();
-  const reviewOptions = days
-    .map((d) => {
-      const n = evalRes.daily.find((x) => x.date === d.date)?.actual ?? 0;
-      return `<option value="${d.date}" ${d.date === state.reviewDate ? 'selected' : ''}>${dateLabel(d.date)} 被害 ${n}件</option>`;
-    })
-    .join('');
-  const illum = moonIllumination(state.mode === 'review' ? state.reviewDate : state.planDate);
+function renderForm(): void {
+  const illum = moonIllumination(state.planDate);
   $('form').innerHTML = `
     ${modeField()}
     <div class="field">
@@ -292,25 +291,15 @@ function renderForm(evalRes: ReturnType<typeof evaluateMonth>): void {
       <div class="field-label">巡回するか所数</div>
       ${seg('k', [5, 10, 15, 20].map((k) => ({ v: String(k), label: `${k}か所` })), String(state.k))}
     </div>
-    ${state.mode === 'review'
-      ? `<div class="field"><label class="field-label" for="review-date">地図で見る日</label><select id="review-date">${reviewOptions}</select>
-         <p class="field-hint">結果の日ごとのグラフを押しても選べます。</p></div>`
-      : `<div class="field"><label class="field-label" for="plan-date">日付</label><input type="date" id="plan-date" value="${state.planDate}"></div>
-         <div class="field"><div class="field-label">天気</div>${seg('weather', WEATHERS.map((w) => ({ v: w.key, label: w.name })), state.weather)}</div>
-         <div class="field"><div class="field-label"><span>最高気温</span><output>${state.tmax}℃</output></div><input type="range" id="tmax" min="10" max="35" step="1" value="${state.tmax}"></div>`}
+    ${state.mode === 'review' ? '' : `
+    <div class="field"><label class="field-label" for="plan-date">日付</label><input type="date" id="plan-date" value="${state.planDate}"></div>
+    <div class="field"><div class="field-label">天気</div>${seg('weather', WEATHERS.map((w) => ({ v: w.key, label: w.name })), state.weather)}</div>
+    <div class="field"><div class="field-label"><span>最高気温</span><output>${state.tmax}℃</output></div><input type="range" id="tmax" min="10" max="35" step="1" value="${state.tmax}"></div>
     <div class="field">
       <div class="field-label">時間帯</div>
       ${seg('block', BLOCKS.map((b, i) => ({ v: String(i), label: b })), String(state.block), 'wrap')}
       <p class="field-hint">月の明るさ ${Math.round(illum * 100)}%（日付から計算）。夜と深夜は地図も夜にします。</p>
-    </div>
-    <details class="more" ${state.mode === 'review' ? 'open' : ''}>
-      <summary>前提（仮の値）</summary>
-      <div class="field">
-        <div class="field-label"><span>巡回で防げる割合<span class="provisional">仮</span></span><output>${Math.round(state.deter * 100)}%</output></div>
-        <input type="range" id="deter" min="0.1" max="0.5" step="0.05" value="${state.deter}">
-        <p class="field-hint">巡回先で起きていた被害のうち、巡回があれば防げたとみなす割合です。研究で決まった値は無く、地域ややり方で大きく変わります。</p>
-      </div>
-    </details>`;
+    </div>`}`;
 }
 
 $('form').addEventListener('click', (e) => {
@@ -334,7 +323,7 @@ $('form').addEventListener('click', (e) => {
   if (!btn || !group) return;
   const v = btn.dataset.v!;
   switch (group.dataset.seg) {
-    case 'k': state.k = Number(v); break;
+    case 'k': state.k = Number(v); state.reviewPinned = false; break;
     case 'block': state.block = Number(v); break;
     case 'weather': state.weather = v as typeof state.weather; break;
   }
@@ -342,8 +331,7 @@ $('form').addEventListener('click', (e) => {
 });
 $('form').addEventListener('change', (e) => {
   const el = e.target as HTMLInputElement;
-  if (el.id === 'city') { state.city = el.value; state.reviewDate = ''; state.focusTown = null; fitCity(); }
-  if (el.id === 'review-date') state.reviewDate = el.value;
+  if (el.id === 'city') { state.city = el.value; state.reviewPinned = false; state.focusTown = null; fitCity(); }
   if (el.id === 'hist-city') { state.hist.city = el.value; state.focusTown = null; render(); fitCity(); return; }
   if (el.id === 'plan-date' && el.value) state.planDate = el.value;
   render();
@@ -358,7 +346,6 @@ $('form').addEventListener('toggle', (e) => {
 $('form').addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement;
   if (el.id === 'tmax') state.tmax = Number(el.value);
-  else if (el.id === 'deter') state.deter = Number(el.value);
   else return;
   render();
 });
@@ -380,26 +367,6 @@ function routeList(order: number[], risks: Map<number, number>, base: Base, mult
     .join('')}</ol>`;
 }
 
-function dailyChart(daily: Array<{ date: string; actual: number; model: number }>): string {
-  const W = 330, H = 120, pl = 22, pr = 6, pt = 8, pb = 18;
-  const step = Math.max(1, Math.ceil(Math.max(...daily.map((d) => d.actual), 1) / 3));
-  const top = step * 3;
-  const bw = (W - pl - pr) / daily.length;
-  const y = (v: number) => H - pb - ((H - pb - pt) * v) / top;
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="日ごとの被害の件数と、そのうち巡回先で起きた件数">`;
-  for (let i = 0; i <= 3; i++) s += `<line x1="${pl}" x2="${W - pr}" y1="${y(step * i)}" y2="${y(step * i)}" stroke="var(--bg-sub-strong)"/><text x="${pl - 4}" y="${y(step * i) + 3}" text-anchor="end">${step * i}</text>`;
-  daily.forEach((d, i) => {
-    const x = pl + i * bw + 1, w = Math.max(1, bw - 2);
-    const sel = d.date === state.reviewDate;
-    s += `<rect x="${x}" y="${y(d.actual)}" width="${w}" height="${y(0) - y(d.actual)}" rx="2" fill="var(--bar-neutral)"/>`;
-    s += `<rect x="${x}" y="${y(d.model)}" width="${w}" height="${y(0) - y(d.model)}" rx="2" fill="var(--accent)"/>`;
-    if (sel) s += `<rect x="${x - 1}" y="${pt - 2}" width="${w + 2}" height="${H - pb - pt + 2}" fill="none" stroke="var(--text)" stroke-width="1.5" rx="3"/>`;
-    if (i % 7 === 0) s += `<text x="${x + w / 2}" y="${H - 5}" text-anchor="middle">${Number(d.date.slice(8))}日</text>`;
-    s += `<rect x="${pl + i * bw}" y="0" width="${bw}" height="${H}" fill="transparent" data-date="${d.date}" data-tip="${dateLabel(d.date)}：被害 ${d.actual}件（実績）／うち巡回先 ${d.model}件"/>`;
-  });
-  return `${s}</svg>`;
-}
-
 function weatherText(d: TestDay): string {
   const p = d.precip == null ? '降水 欠測（雨なしとして計算）' : `降水 ${d.precip}mm`;
   const t = d.tmax == null ? '最高気温 欠測（月の平均で計算）' : `最高 ${d.tmax}℃`;
@@ -408,7 +375,7 @@ function weatherText(d: TestDay): string {
 
 const trainEndDay = () => offsetOf(meta.backtestTrainEnd);
 
-/** 町丁目ひとつの過去の被害。振り返りでは、学びに使った日までの被害だけを見せる */
+/** 町丁目ひとつの過去の被害。予測の成績では、予測に使った日までの被害だけを見せる */
 function townDetail(id: number): string {
   const t = townsById.get(id);
   if (!t) return '';
@@ -457,10 +424,13 @@ function render(): void {
   const ids = cityTownIds();
   const days = regionDays().map((d) => ({ ...d, mult: contextMultipliers(coefsBt, d.ctx) }));
   const ev = evaluateMonth({ base: baseBt, days, incidents, townIds: ids, k: state.k, fixedTop: fixedTopFor(ids) });
-  if (!state.reviewDate || !days.some((d) => d.date === state.reviewDate)) {
-    state.reviewDate = [...ev.daily].sort((a, b) => b.actual - a.actual)[0]?.date ?? days[0]!.date;
+  const best = bestSlot(ev.slots);
+  if (state.mode === 'review' && (!state.reviewPinned || !ev.slots.some((x) => x.date === state.reviewDate && x.block === state.block))) {
+    state.reviewPinned = false;
+    state.reviewDate = best?.date ?? days[0]!.date;
+    state.block = best?.block ?? state.block;
   }
-  renderForm(ev);
+  renderForm();
 
   $('place').textContent = state.city;
   $('facts').innerHTML = `<div><dt>${Number(tm)}月の被害</dt><dd>${fmt.format(ev.actualTotal)}件</dd></div><div><dt>町丁目</dt><dd>${ids.length}</dd></div><div><dt>巡回先</dt><dd>${state.k}か所</dd></div>`;
@@ -479,9 +449,17 @@ function render(): void {
     const max = Math.max(ev.actualTotal, 1);
     const bar = (name: string, v: number, cls = '') =>
       `<li class="${cls}"><span>${name}</span><span class="bar"><span style="width:${(v / max) * 100}%"></span></span><span class="n">${v % 1 ? v.toFixed(1) : fmt.format(v)}人</span></li>`;
-    $('results-for').textContent = `${state.city}・${monthLabel}・毎日・時間帯ごとに ${state.k} か所を巡回した場合`;
+    $('results-for').textContent = `${state.city}・${monthLabel}の成績・毎日、時間帯ごとに ${state.k} か所を巡回した場合`;
     const times = timesOver(ev.modelHits, ev.randomExpected);
     const randomText = ev.randomExpected % 1 ? ev.randomExpected.toFixed(1) : fmt.format(ev.randomExpected);
+    const cmp = compareWithFixed(ev.modelHits, ev.fixedHits);
+    const near = cmp.startsWith('ほぼ同じ');
+    const hits = list.filter((x) => chosen.has(x.t));
+    const isBest = best != null && best.date === day.date && best.block === state.block;
+    const slotOptions = [...ev.slots]
+      .sort((a, b) => a.date.localeCompare(b.date) || a.block - b.block)
+      .map((x) => `<option value="${x.date}|${x.block}" ${x.date === day.date && x.block === state.block ? 'selected' : ''}>${dateLabel(x.date)} ${BLOCK_SHORT[x.block]}：被害 ${x.actual}件・巡回先で ${x.model}件</option>`)
+      .join('');
     html = `
       <section class="headline">
         <p class="headline-lead">データで巡回先を選ぶと、くじ引きより</p>
@@ -492,13 +470,8 @@ function render(): void {
           <div><dt>くじ引きで選んだ場合</dt><dd>${randomText}<small>人</small></dd></div>
           <div><dt>${esc(state.city)}で起きた被害 ${TAG.fact}</dt><dd>${fmt.format(ev.actualTotal)}<small>人</small></dd></div>
         </dl>
-        <p class="headline-note">${monthLabel}の実際の被害と照らし合わせました。巡回先は ${meta.backtestTrainEnd.replaceAll('-', '/')} までのデータだけで学んだ予測で選んでいます。1件＝被害に遭った1人です。</p>
+        <p class="headline-note">巡回先は ${meta.backtestTrainEnd.replaceAll('-', '/')} までのデータだけで予測して選び、${monthLabel}に実際に起きた被害と照らし合わせました。1件＝被害に遭った1人です。</p>
       </section>
-      <div class="kpi est">
-        <div class="kpi-label">救えたかもしれない人${TAG.est}</div>
-        <div class="kpi-value">約${fmt.format(estimateSaved(ev.modelHits, state.deter))}<small>人</small></div>
-        <div class="kpi-sub">巡回先で起きた被害 ${fmt.format(ev.modelHits)}人 × 巡回で防げる割合 ${Math.round(state.deter * 100)}%（仮の値。条件の欄の「前提」で変えられます）</div>
-      </div>
       <div class="block">
         <h3>回り方で比べる（巡回先で起きていた被害）</h3>
         <ul class="bars">
@@ -506,19 +479,36 @@ function render(): void {
           ${bar('過去の多発地点を毎回まわる', ev.fixedHits, 'base')}
           ${bar('データを使わず回る（くじ引きの期待値）', ev.randomExpected, 'base')}
         </ul>
-        <p class="note">多発地点を毎回まわる場合と比べると<b>${compareWithFixed(ev.modelHits, ev.fixedHits)}</b>。差を生んでいるのは、天気や曜日に合わせることより、データを使うかどうかです。</p>
+        <div class="finding">
+          <p><b>過去の多発地点を毎回まわるのと${near ? `、${cmp}` : `比べて ${cmp}`}</b></p>
+          <p>${near
+            ? 'この提案は天気・曜日・月の満ち欠けに合わせて巡回先を変えていますが、成績はほとんど変わりませんでした。効いているのは、過去の被害のデータを使うことです。'
+            : 'この提案は天気・曜日・月の満ち欠けに合わせて巡回先を変えています。この地域・か所数では、多発地点を毎回まわる場合と差が出ました。'}</p>
+        </div>
       </div>
       <div class="block">
-        <h3>日ごとの被害（${monthLabel}）</h3>
-        <div class="legend"><span><i class="sw" style="background:var(--bar-neutral)"></i>被害の総数（実績）</span><span><i class="sw" style="background:var(--accent)"></i>うち巡回先・その時間帯</span></div>
-        <div class="chart" id="daily">${dailyChart(ev.daily)}</div>
-      </div>
-      <div class="block">
-        <h3>${dateLabel(day.date)} ${BLOCKS[state.block]} の巡回</h3>
-        <p class="note">この時間帯の被害 <b>${list.length}件</b>のうち、巡回先で <b>${list.filter((x) => chosen.has(x.t)).length}件</b>（地図の赤い点）。${weatherText(day)}・月の明るさ ${Math.round(day.ctx.moon! * 100)}%</p>
+        <h3>例：${dateLabel(day.date)} ${BLOCKS[state.block]}</h3>
+        <p class="note">${isBest ? '巡回先で起きていた被害が<b>最も多かった</b>日・時間帯です（いちばん良かった例）。' : '選んだ日・時間帯です。'}${ev.slots.length ? `${monthLabel}全体では、被害のあった時間帯ひとつあたり平均 <b>${(ev.actualTotal / ev.slots.length).toFixed(1)}件</b>のうち <b>${(ev.modelHits / ev.slots.length).toFixed(1)}件</b>が巡回先で起きていました。` : ''}ほかの日・時間帯も選べます。</p>
+        <select id="review-slot" aria-label="例にする日・時間帯">${slotOptions}</select>
+        <p class="example-sum">この時間帯に${esc(state.city)}で起きた被害 <b>${list.length}件</b>のうち、巡回先 ${state.k}か所の中で起きていたのは <b>${hits.length}件</b>${TAG.fact}</p>
+        ${hits.length ? `<ul class="example-hits">${hits.map((x) => `<li><span class="dot"></span><b>${esc(townsById.get(x.t)!.name)}</b>：${esc(typeLabel[x.type!] ?? '')}</li>`).join('')}</ul>` : ''}
+        <p class="note">地図の赤い点が実際の被害、番号が巡回先です。${weatherText(day)}。</p>
         ${routeList(order, risks, baseBt, day.mult, hitTowns)}
       </div>
-      ${focusIn(order)}`;
+      ${focusIn(order)}
+      <details class="more est-more" id="est-more" ${state.estOpen ? 'open' : ''}>
+        <summary>参考：救えたかもしれない人（推定）</summary>
+        <div class="kpi est">
+          <div class="kpi-label">救えたかもしれない人${TAG.est}</div>
+          <div class="kpi-value">約${fmt.format(estimateSaved(ev.modelHits, state.deter))}<small>人</small></div>
+          <div class="kpi-sub">巡回先で起きた被害 ${fmt.format(ev.modelHits)}人 × 巡回で防げる割合 ${Math.round(state.deter * 100)}%（仮の値）</div>
+        </div>
+        <div class="field">
+          <div class="field-label"><span>巡回で防げる割合<span class="provisional">仮</span></span><output>${Math.round(state.deter * 100)}%</output></div>
+          <input type="range" id="deter" min="0.1" max="0.5" step="0.05" value="${state.deter}">
+          <p class="field-hint">巡回先で起きていた被害のうち、巡回があれば防げたとみなす割合です。研究で決まった値は無く、地域ややり方で大きく変わります。</p>
+        </div>
+      </details>`;
   } else {
     const w = WEATHERS.find((x) => x.key === state.weather)!;
     const mult = contextMultipliers(coefsAll, dayFeatures(state.planDate, { precip: w.precip, tmax: state.tmax }));
@@ -755,7 +745,7 @@ function renderHistory(): void {
         ${cmpBar('雨の日', rainRows, cmpDays.rain)}
         ${cmpBar('降らない日', dryRows, cmpDays.dry)}
       </ul>
-      ${explain(`天気より前の条件（地域・年・月・曜日・時間帯・罪種・最高気温・場所・施錠）をそのままにして、${esc(station.name)}の観測値で雨の日（1mm以上）と降らない日に分けた実際の件数です${cmpDays.missing ? `（観測値の欠けた ${cmpDays.missing}日は外しています）` : ''}。ほかの条件（曜日や季節）をそろえた比べ方ではありません。そろえた結果は、先月の振り返り・今日の提案の「参考：天気・月の満ち欠け・曜日」にあります。`)}
+      ${explain(`天気より前の条件（地域・年・月・曜日・時間帯・罪種・最高気温・場所・施錠）をそのままにして、${esc(station.name)}の観測値で雨の日（1mm以上）と降らない日に分けた実際の件数です${cmpDays.missing ? `（観測値の欠けた ${cmpDays.missing}日は外しています）` : ''}。ほかの条件（曜日や季節）をそろえた比べ方ではありません。そろえた結果は、予測の成績・今日の提案の「参考：天気・月の満ち欠け・曜日」にあります。`)}
     </div>
     <div class="block">
       <h3>掛け合わせで見る被害<span class="tag fact">実績</span>${usesWeather ? '<span class="tag fact">観測値</span>' : ''}</h3>
@@ -786,6 +776,15 @@ function renderHistory(): void {
 
 $('results').addEventListener('change', (e) => {
   const el = e.target as HTMLSelectElement;
+  if (el.id === 'review-slot') {
+    const [d, b] = el.value.split('|');
+    state.reviewDate = d!;
+    state.block = Number(b);
+    state.reviewPinned = true;
+    state.focusTown = null;
+    render();
+    return;
+  }
   if (el.id !== 'cross-row' && el.id !== 'cross-col') return;
   const h = state.hist;
   const v = el.value as DimKey;
@@ -819,12 +818,6 @@ $('results').addEventListener('click', (e) => {
     }
     return;
   }
-  const day = el.closest('[data-date]') as HTMLElement | null;
-  if (day) {
-    state.reviewDate = day.dataset.date!;
-    render();
-    return;
-  }
   const btn = el.closest('[data-town]') as HTMLElement | null;
   if (btn) selectTown(Number(btn.dataset.town), true);
 });
@@ -838,6 +831,15 @@ function selectTown(id: number, fly: boolean): void {
   const t = townsById.get(id)!;
   if (fly && map) map.flyTo({ center: [t.lng, t.lat], zoom: 15.5, pitch: 55 });
 }
+$('results').addEventListener('input', (e) => {
+  const el = e.target as HTMLInputElement;
+  if (el.id !== 'deter') return;
+  state.deter = Number(el.value);
+  render();
+});
+$('results').addEventListener('toggle', (e) => {
+  if ((e.target as HTMLElement).id === 'est-more') state.estOpen = (e.target as HTMLDetailsElement).open;
+}, true);
 $('results').addEventListener('mousemove', (e) => {
   const el = (e.target as HTMLElement).closest('[data-tip]') as HTMLElement | null;
   if (el) showTip(e.clientX, e.clientY, esc(el.dataset.tip!));
@@ -869,7 +871,7 @@ function renderPatterns(): void {
   });
   const o = meta.observed;
   $('patterns-body').innerHTML = `
-    <p class="small">ここに出る差は県全体の件数の増え減りです。巡回先の選び方に足したときの効き目は小さく、先月の振り返りでは「過去の多発地点を毎回まわる」とほぼ同じでした。</p>
+    <p class="small">ここに出る差は県全体の件数の増え減りです。巡回先の選び方に足したときの効き目は小さく、予測の成績では「過去の多発地点を毎回まわる」とほぼ同じでした。</p>
     <p class="small muted">${meta.sources.crime.replace('沖縄県警察 ', '')}の県全体の日ごとの件数を、曜日・季節・天気・気温・月の明るさ・長い傾向で同時に説明したときの、罪種ごとの増え方・減り方です（ポアソン回帰）。かっこ内は 95% の幅で、0 をまたぐものは「誤差の範囲」としました。<span class="tag est">モデルの推定</span></p>
     <ul class="effects">${items.join('')}</ul>
     <p class="small" style="margin-top:8px"><b>実際の平均</b><span class="tag fact">実績</span><br>
@@ -902,7 +904,7 @@ function renderAbout(): void {
       <li>曜日・季節・天気・気温・月の明るさで、県全体の件数がどれだけ増減するかを罪種ごとに学び、見込みに掛けます。</li>
       <li>見込みの高い順に巡回先を選び、近い順につないで遠回りを減らします。地図の柱の高さが見込みの大きさです。</li>
     </ul>
-    <h3>振り返りのやり方</h3>
+    <h3>予測の成績の出し方</h3>
     <p>${meta.backtestTrainEnd.replaceAll('-', '/')} までのデータだけで学び、${monthLabel}の実際の被害と照らし合わせました。「救えたかもしれない人」は、巡回先で起きていた被害に、巡回で防げる割合（仮の値）を掛けた推定です。</p>
     <h3>GeonicDB</h3>
     <p>犯罪の発生（CrimeIncident ${fmt.format(meta.incidentsTotal)}件）と日ごとの天気（WeatherObserved 3地点）を NGSI-LD のエンティティとして GeonicDB に入れ、画面を開くたびにそこから読んでいます。どのエンティティにも出どころ（source）を持たせ、位置には「町丁目の代表点」であること（locationPrecision）を付けています。</p>
@@ -911,7 +913,7 @@ function renderAbout(): void {
     <pre>${esc(JSON.stringify(sample, null, 2))}</pre>
     <h3>限界</h3>
     <ul>
-      <li>公開されている最新のデータが ${meta.dataEnd.slice(0, 4)}年分のため、「先月」は ${monthLabel}です。毎月のデータがあれば、同じしくみで本当の先月を振り返れます。</li>
+      <li>公開されている最新のデータが ${meta.dataEnd.slice(0, 4)}年分のため、予測の成績は ${monthLabel}の被害で確かめています。毎月のデータがあれば、同じしくみで直近の月の成績を出せます。</li>
       <li>警察に届けられた被害だけが対象です。届けが多い地域が「危ない」と出やすく、巡回が増えると届けも増える、という偏りが起こりえます。</li>
       <li>対象は街頭の盗みなど 7 罪種だけです。殺人・強盗・放火・不同意性交等などの重要犯罪は、事件ごとのデータが公開されていないため入っていません。市町村や交番の受け持ちエリアごとの年間件数は、<a href="https://www.police.pref.okinawa.jp/docs/2025103000014/" target="_blank" rel="noopener noreferrer">沖縄県警察「令和６年犯罪統計書」</a>で見られます。</li>
       <li>「過去の多発地点を毎回まわる」とくらべた差は小さく、天気や月の満ち欠けを加えた効果は限られます。大きな差は、データを使うかどうかで生まれています。</li>

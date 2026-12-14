@@ -9,6 +9,7 @@ import {
   distanceKm,
   totalDistanceKm,
   evaluateMonth,
+  bestSlot,
   estimateSaved,
   dayFeatures,
   summarizeEffect,
@@ -118,6 +119,32 @@ describe('先月の振り返り', () => {
     expect(res.modelHits).toBe(2);
     expect(res.fixedHits).toBe(1);
     expect(res.randomExpected).toBeCloseTo(4 / 3);
+  });
+
+  test('成績表の具体例：被害のあった日・時間帯ごとに、被害の数と巡回先で起きた数を出す', () => {
+    const days = [{ date: '2025-12-01', mult: { bike: 1, car: 1 } }];
+    const incidents = [
+      { t: 0, d: '2025-12-01', b: 2 },
+      { t: 0, d: '2025-12-01', b: 2 },
+      { t: 2, d: '2025-12-01', b: 2 },
+      { t: 0, d: '2025-12-01', b: 3 },
+    ];
+    const res = evaluateMonth({ base, days, incidents, townIds: [0, 1, 2], k: 1, fixedTop: [2] });
+    expect(res.slots).toEqual([
+      { date: '2025-12-01', block: 2, actual: 3, model: 2 },
+      { date: '2025-12-01', block: 3, actual: 1, model: 0 },
+    ]);
+  });
+
+  test('成績表の具体例は、巡回先で起きた被害が最も多い日・時間帯（同じなら被害の多い方、さらに同じなら早い方）', () => {
+    const slots = [
+      { date: '2025-12-03', block: 1, actual: 4, model: 2 },
+      { date: '2025-12-02', block: 3, actual: 5, model: 2 },
+      { date: '2025-12-01', block: 2, actual: 5, model: 2 },
+      { date: '2025-12-04', block: 0, actual: 9, model: 1 },
+    ];
+    expect(bestSlot(slots)).toEqual({ date: '2025-12-01', block: 2, actual: 5, model: 2 });
+    expect(bestSlot([])).toBeNull();
   });
 
   test('救えたかもしれない人は、提案先の被害×防げる割合（仮定）で、端数は切り捨てる', () => {

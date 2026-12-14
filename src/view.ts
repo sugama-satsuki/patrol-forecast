@@ -1,9 +1,9 @@
-/** 一番上の切りかえ（先月の振り返り・今日の提案・過去の被害）と、URL の # の対応。 */
+/** 一番上の切りかえ（予測の成績・今日の提案・過去の被害）と、URL の # の対応。 */
 
 export type Mode = 'review' | 'plan' | 'history';
 
 export const MODES: Array<{ v: Mode; label: string }> = [
-  { v: 'review', label: '先月の振り返り' },
+  { v: 'review', label: '予測の成績' },
   { v: 'plan', label: '今日の提案' },
   { v: 'history', label: '過去の被害' },
 ];
