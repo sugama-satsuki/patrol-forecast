@@ -4,6 +4,7 @@
 出力:
   public/data/*.json      デモ画面が読むデータ
   data/ngsi-ld/*.jsonl    GeonicDB に入れる NGSI-LD エンティティ
+  data/backtest/*.json    月ごとの成績を出すための途中のデータ（scripts/backtest-months.mjs が読む）
 """
 
 import csv
@@ -23,6 +24,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 RAW = os.path.join(ROOT, "data", "raw")
 OUT = os.path.join(ROOT, "public", "data")
 NGSI = os.path.join(ROOT, "data", "ngsi-ld")
+BACKTEST = os.path.join(ROOT, "data", "backtest")
 
 YEARS = (2023, 2024, 2025)
 DATA_START = "2023-01-01"
@@ -70,6 +72,7 @@ COUNTIES = {
 }
 
 TEST_MONTH = "2025-12"
+BACKTEST_MONTHS = 6
 BACKTEST_TRAIN_END = "2025-11-30"
 DATA_END = "2025-12-31"
 HALF_LIFE_DAYS = float(os.environ.get("HALF_LIFE_DAYS", 365))
@@ -113,6 +116,19 @@ def address_api_name(city):
         if city in towns:
             return county + city
     return city
+
+
+def backtest_months(test_month, n):
+    """test_month までの n か月と、それぞれの学習の終わり（前の月の末日）"""
+    y, m = map(int, test_month.split("-"))
+    out = []
+    for i in range(n - 1, -1, -1):
+        yy, mm = y, m - i
+        while mm < 1:
+            yy, mm = yy - 1, mm + 12
+        first = dt.date(yy, mm, 1)
+        out.append((f"{yy}-{mm:02d}", (first - dt.timedelta(days=1)).isoformat()))
+    return out
 
 
 def month_days(month):
@@ -483,19 +499,37 @@ def main():
     ctx_all = fit_context(valid, weather, DATA_START, DATA_END)
     base_all = base_rates(valid, town_ids, towns, DATA_START, DATA_END)
 
-    days_out = {}
-    for region, w in weathers.items():
-        days_out[region] = []
-        month_tmax = [w[d]["tmax"] for d in month_days(TEST_MONTH) if w[d]["tmax"] is not None]
-        for d in month_days(TEST_MONTH):
-            f, missing = day_features_filled(d, w, tmax_fill=round(sum(month_tmax) / len(month_tmax), 1))
-            days_out[region].append({"date": d, "precip": w[d]["precip"], "tmax": w[d]["tmax"], "missing": missing, "ctx": {k: round(v, 5) for k, v in f.items()}})
+    def month_days_out(month):
+        out = {}
+        for region, w in weathers.items():
+            out[region] = []
+            month_tmax = [w[d]["tmax"] for d in month_days(month) if w[d]["tmax"] is not None]
+            for d in month_days(month):
+                f, missing = day_features_filled(d, w, tmax_fill=round(sum(month_tmax) / len(month_tmax), 1))
+                out[region].append({"date": d, "precip": w[d]["precip"], "tmax": w[d]["tmax"], "missing": missing, "ctx": {k: round(v, 5) for k, v in f.items()}})
+        return out
 
     type_idx = {k: i for i, (k, _) in enumerate(TYPES)}
-    test_inc = []
-    for r in valid:
-        if r["date"].startswith(TEST_MONTH) and r["hour"] is not None and (r["city"], r["town"]) in town_ids:
-            test_inc.append([town_ids[(r["city"], r["town"])], int(r["date"][-2:]), hour_block(r["hour"]), type_idx[r["type"]]])
+
+    def month_incidents(month):
+        return [[town_ids[(r["city"], r["town"])], int(r["date"][-2:]), hour_block(r["hour"]), type_idx[r["type"]]]
+                for r in valid
+                if r["date"].startswith(month) and r["hour"] is not None and (r["city"], r["town"]) in town_ids]
+
+    days_out = month_days_out(TEST_MONTH)
+    test_inc = month_incidents(TEST_MONTH)
+
+    # 月ごとの成績用：各月の前の月末までで学習した見込みと、その月の天気・被害（画面には直接出さない途中のデータ）
+    os.makedirs(BACKTEST, exist_ok=True)
+    for month, train_end in backtest_months(TEST_MONTH, BACKTEST_MONTHS):
+        if month == TEST_MONTH:
+            ctx_m, base_m = ctx_bt, base_bt
+        else:
+            ctx_m = fit_context(valid, weather, DATA_START, train_end)
+            base_m = base_rates(valid, town_ids, towns, DATA_START, train_end)
+        with open(os.path.join(BACKTEST, f"{month}.json"), "w", encoding="utf-8") as f:
+            json.dump({"month": month, "trainEnd": train_end, "context": ctx_m, "base": base_m,
+                       "days": month_days_out(month), "incidents": month_incidents(month)}, f, ensure_ascii=False, separators=(",", ":"))
     test_all = sum(1 for r in valid if r["date"].startswith(TEST_MONTH))
 
     # 実績の平均（モデルではなくデータそのもの）
@@ -623,6 +657,8 @@ def main():
 
     print(json.dumps({k: meta[k] for k in ("incidentsTotal", "incidentsUnmatchedTown", "testMonthIncidentsAll", "testMonthIncidentsUsable")}, ensure_ascii=False))
     print("towns", len(towns))
+    # 月ごとの成績は、画面と同じ計算（src/model.ts）で出す
+    subprocess.run(["node", os.path.join(ROOT, "scripts", "backtest-months.mjs")], check=True)
 
 
 if __name__ == "__main__":

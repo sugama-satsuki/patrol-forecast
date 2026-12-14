@@ -197,3 +197,22 @@ class NgsiIncident(unittest.TestCase):
     def test_blank_lock_in_existing_column_is_kept_as_unknown(self):
         e = build.ngsi_incident(3, dict(self.BASE, lock=""), None)
         self.assertEqual(e["lockStatus"]["value"], "不明")
+
+
+class BacktestMonths(unittest.TestCase):
+    def test_six_months_end_with_test_month_and_train_until_previous_month_end(self):
+        self.assertEqual(build.backtest_months("2025-12", 6), [
+            ("2025-07", "2025-06-30"),
+            ("2025-08", "2025-07-31"),
+            ("2025-09", "2025-08-31"),
+            ("2025-10", "2025-09-30"),
+            ("2025-11", "2025-10-31"),
+            ("2025-12", "2025-11-30"),
+        ])
+
+    def test_crosses_year_boundary(self):
+        self.assertEqual(build.backtest_months("2025-02", 3), [
+            ("2024-12", "2024-11-30"),
+            ("2025-01", "2024-12-31"),
+            ("2025-02", "2025-01-31"),
+        ])
