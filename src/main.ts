@@ -19,7 +19,7 @@ import {
   type TypeCoef,
 } from './model';
 import { FEW_INCIDENTS, isFewIncidents, summarizeMonths, type MonthScore } from './months';
-import { compareWithFixed, formatExpected, rankOf, timesOver } from './format';
+import { compareWithFixed, formatExpected, rankOf } from './format';
 import { breakdownOf, expectedByType } from './breakdown';
 import { fetchAllEntities, getToken, incidentsToHistory, INCIDENT_ATTRS, testMonthIncidents, WEATHER_ATTRS, weatherToSeries, type HistoryData } from './geonicdb';
 import { hashOf, MODES, modeFromHash, type Mode } from './view';
@@ -45,7 +45,7 @@ interface Meta {
   dataStart?: string;
 }
 type History = HistoryData;
-/** 月ごとの成績。cities[地域][か所数] = 月の順に [地域の被害, 提案, 多発地点を毎回, くじ引きの期待値] */
+/** 月ごとの成績。cities[地域][か所数] = 月の順に [地域の被害, 提案, 多発地点を毎回] */
 interface BacktestMonths { months: Array<{ month: string; trainEnd: string }>; cities: Record<string, Record<string, Array<[number, number, number, number]>>> }
 interface TestDay { date: string; precip: number | null; tmax: number | null; missing?: string[]; ctx: Record<string, number> }
 interface WeatherData {
@@ -145,8 +145,8 @@ const monthsLabel = (() => {
 })();
 const monthScores = (): MonthScore[] =>
   backtestMonths.months.map((m, i) => {
-    const [actual, model, fixed, random] = backtestMonths.cities[state.city]?.[String(state.k)]?.[i] ?? [0, 0, 0, 0];
-    return { month: m.month, actual, model, fixed, random };
+    const [actual, model, fixed] = backtestMonths.cities[state.city]?.[String(state.k)]?.[i] ?? [0, 0, 0];
+    return { month: m.month, actual, model, fixed };
   });
 const typeLabel = Object.fromEntries(meta.types.map((t) => [t.key, t.label]));
 const townsById = new Map(towns.map((t) => [t.id, t]));
@@ -477,7 +477,7 @@ function render(): void {
     const few = isFewIncidents(perMonth);
     const cmp = compareWithFixed(tot.model, tot.fixed);
     const near = cmp.startsWith('ほぼ同じ');
-    const max = Math.max(tot.model, tot.fixed, tot.random, 1);
+    const max = Math.max(tot.model, tot.fixed, 1);
     const row = (name: string, v: number, cls: string) =>
       `<li class="${cls}"><span class="nm">${name}</span><span class="bar"><span style="width:${(v / max) * 100}%"></span></span><span class="n">${num(v)}<small>人</small></span></li>`;
     const hits = list.filter((x) => chosen.has(x.t));
@@ -487,10 +487,7 @@ function render(): void {
       .map((x) => `<option value="${x.date}|${x.block}" ${x.date === day.date && x.block === state.block ? 'selected' : ''}>${dateLabel(x.date)} ${BLOCK_SHORT[x.block]}：被害 ${x.actual}件・巡回先で ${x.model}件</option>`)
       .join('');
     const avg = ev.slots.length ? `${monthLabel}の平均は、被害のあった時間帯ひとつあたり ${(ev.actualTotal / ev.slots.length).toFixed(1)}件中 ${(ev.modelHits / ev.slots.length).toFixed(1)}件です。` : '';
-    const monthRows = rows.map((r) => {
-      const t = timesOver(r.model, r.random);
-      return `<tr class="${r.month === meta.testMonth ? 'now' : ''}${isFewIncidents(r.actual) ? ' few' : ''}"><th>${Number(r.month.slice(5))}月</th><td>${fmt.format(r.actual)}</td><td class="model">${fmt.format(r.model)}</td><td>${fmt.format(r.fixed)}</td><td>${num(r.random)}</td><td class="times">${t == null ? '-' : `${t.toFixed(1)}倍`}</td></tr>`;
-    }).join('');
+    const monthRows = rows.map((r) => `<tr class="${r.month === meta.testMonth ? 'now' : ''}${isFewIncidents(r.actual) ? ' few' : ''}"><th>${Number(r.month.slice(5))}月</th><td>${fmt.format(r.actual)}</td><td class="model">${fmt.format(r.model)}</td><td>${fmt.format(r.fixed)}</td></tr>`).join('');
     html = `
       <section class="score${few ? ' few' : ''}">
         ${few
@@ -500,7 +497,6 @@ function render(): void {
         <ul class="compare">
           ${row('この提案（データで選ぶ）', tot.model, 'model')}
           ${row('過去の多発地点を毎回まわる', tot.fixed, 'fixed')}
-          ${row('くじ引きで選ぶ（期待値）', tot.random, 'random')}
         </ul>
         <p class="finding"><b>多発地点を毎回まわるのと${near ? `${cmp}` : `比べて ${cmp}`}</b>${near
           ? `月ごとでも、提案の方が多い月が${sm.modelMore}、多発地点の方が多い月が${sm.fixedMore}、同じ月が${sm.same}でした。天気・曜日・月の満ち欠けに合わせても成績はほとんど変わらず、効いているのは過去の被害のデータです。`
@@ -510,10 +506,10 @@ function render(): void {
       <section class="block">
         <h3>月ごとの成績 <span class="tag calc">実データで検証</span></h3>
         <table class="months">
-          <thead><tr><th>月</th><th>被害</th><th>この提案</th><th>多発地点</th><th>くじ引き</th><th>倍</th></tr></thead>
+          <thead><tr><th>月</th><th>被害</th><th>この提案</th><th>多発地点</th></tr></thead>
           <tbody>${monthRows}</tbody>
         </table>
-        <p class="note">人数は巡回先で起きていた被害です。${rows.some((r) => isFewIncidents(r.actual)) ? `薄い字の月は被害が${FEW_INCIDENTS}件未満で、倍率が大きくぶれます。` : ''}</p>
+        <p class="note">人数は巡回先で起きていた被害です。${rows.some((r) => isFewIncidents(r.actual)) ? `薄い字の月は被害が${FEW_INCIDENTS}件未満で、成績が大きくぶれます。` : ''}</p>
       </section>
       <section class="block example">
         <h3>例でみる（${monthLabel}）</h3>
@@ -938,7 +934,7 @@ function renderAbout(): void {
       <li>見込みの高い順に巡回先を選び、近い順につないで遠回りを減らします。地図の柱の高さが見込みの大きさです。</li>
     </ul>
     <h3>予測の成績の出し方</h3>
-    <p>${monthsLabel}の各月について、その前の月末までのデータだけで学び直して巡回先を選び、その月の実際の被害と照らし合わせました（${monthLabel}なら ${meta.backtestTrainEnd.replaceAll('-', '/')} まで）。日・時間帯の例は${monthLabel}から出しています。被害が1か月に平均${FEW_INCIDENTS}件未満の地域は、倍率が大きくぶれるため、確かな比べにならないと表示します。「救えたかもしれない人」は、巡回先で起きていた被害に、巡回で防げる割合（仮の値）を掛けた推定です。</p>
+    <p>${monthsLabel}の各月について、その前の月末までのデータだけで学び直して巡回先を選び、その月の実際の被害と照らし合わせました（${monthLabel}なら ${meta.backtestTrainEnd.replaceAll('-', '/')} まで）。日・時間帯の例は${monthLabel}から出しています。被害が1か月に平均${FEW_INCIDENTS}件未満の地域は、成績が大きくぶれるため、確かな比べにならないと表示します。「救えたかもしれない人」は、巡回先で起きていた被害に、巡回で防げる割合（仮の値）を掛けた推定です。</p>
     <h3>GeonicDB</h3>
     <p>犯罪の発生（CrimeIncident ${fmt.format(meta.incidentsTotal)}件）と日ごとの天気（WeatherObserved 3地点）を NGSI-LD のエンティティとして GeonicDB に入れ、画面を開くたびにそこから読んでいます。どのエンティティにも出どころ（source）を持たせ、位置には「町丁目の代表点」であること（locationPrecision）を付けています。</p>
     <p>読み取りには、読み取りだけ・この2種類だけ・このサイトからだけに絞った API キーを使っています。予測のための計算結果（見込みや係数）は、GeonicDB ではなく、このサイトのファイルから読んでいます。</p>

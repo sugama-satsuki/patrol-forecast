@@ -190,7 +190,7 @@ export function evaluateMonth(args: {
   townIds: number[];
   k: number;
   fixedTop: number[];
-}): { actualTotal: number; modelHits: number; fixedHits: number; randomExpected: number; daily: DayEval[]; slots: SlotEval[] } {
+}): { actualTotal: number; modelHits: number; fixedHits: number; daily: DayEval[]; slots: SlotEval[] } {
   const { base, days, incidents, townIds, k, fixedTop } = args;
   const idSet = new Set(townIds);
   const fixedSet = new Set(fixedTop.slice(0, k));
@@ -224,8 +224,7 @@ export function evaluateMonth(args: {
     fixedHits += df;
     daily.push({ date: day.date, actual: da, model: dm, fixed: df });
   }
-  const n = idSet.size;
-  return { actualTotal: inArea.length, modelHits, fixedHits, randomExpected: n ? (inArea.length * Math.min(k, n)) / n : 0, daily, slots };
+  return { actualTotal: inArea.length, modelHits, fixedHits, daily, slots };
 }
 
 /** 被害のあった日・時間帯ひとつの成績 */

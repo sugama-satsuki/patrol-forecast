@@ -312,6 +312,5 @@ table.months th, table.months td { padding: 4px 4px; text-align: right; border-b
 table.months thead th { font-size: 11px; font-weight: 600; color: var(--text-muted); }
 table.months tbody th { text-align: left; font-weight: 600; }
 table.months td.model { font-weight: 700; color: var(--accent); }
-table.months td.times { font-weight: 700; }
 table.months tr.now { background: var(--accent-soft); }
 table.months tr.few td, table.months tr.few th { color: var(--text-muted); font-weight: 400; }
