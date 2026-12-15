@@ -2,6 +2,8 @@ import { describe, expect, test } from 'vitest';
 import fs from 'node:fs';
 import { FEW_INCIDENTS, isFewIncidents, summarizeMonths, type MonthScore } from '../src/months';
 import { contextMultipliers, evaluateMonth, type Base } from '../src/model';
+import { testMonthIncidents } from '../src/geonicdb';
+import type { HistoryRow } from '../src/history';
 
 const m = (month: string, actual: number, model: number, fixed: number): MonthScore => ({ month, actual, model, fixed });
 
@@ -65,6 +67,54 @@ describe('6か月分のデータ', () => {
         const ev = evaluateMonth({ base, days: ds, incidents, townIds: ids, k, fixedTop });
         const row = bm.cities[city]![String(k)]!.at(-1)!;
         expect(row).toEqual([ev.actualTotal, ev.modelHits, ev.fixedHits]);
+      }
+    }
+  });
+});
+
+describe('過去データで試す：月ごとのファイル（7〜12月のどの日でも予測と実データを比べる）', () => {
+  const read = (f: string) => JSON.parse(fs.readFileSync(new URL(`../public/data/${f}`, import.meta.url), 'utf8'));
+  const bm = read('backtest_months.json') as { months: Array<{ month: string; trainEnd: string }>; cities: Record<string, Record<string, number[][]>> };
+  const meta = read('meta.json');
+  const towns = read('towns.json') as Array<{ id: number; city: string }>;
+  const history = read('history.json') as { start: string; rows: HistoryRow[] };
+  const types = meta.types.map((t: { key: string }) => t.key);
+
+  test('月の成績の6か月それぞれに、その前の月末までで学習した見込み・係数と、その月の日ごとの天気のファイルがある', () => {
+    for (const { month, trainEnd } of bm.months) {
+      const t = read(`trial/${month}.json`);
+      expect(t.month).toBe(month);
+      expect(t.trainEnd).toBe(trainEnd);
+      expect(Object.keys(t.days).sort()).toEqual(Object.keys(meta.weatherPoints).sort());
+      expect(t.days.hontou.every((d: { date: string }) => d.date.startsWith(month))).toBe(true);
+      expect(t).not.toHaveProperty('incidents');
+    }
+  });
+
+  test('12月のファイルは、今までの12月の見込み・係数・天気と同じ', () => {
+    const t = read(`trial/${meta.testMonth}.json`);
+    expect(t.base).toEqual(read('base_backtest.json'));
+    expect(t.context).toEqual(read('context_backtest.json'));
+    expect(t.days).toEqual(read('test_days.json'));
+  });
+
+  test('どの月も、ファイルと過去の被害（GeonicDB と同じ内容）から計算した成績が、月ごとの成績の表と一致する', () => {
+    for (const [i, { month }] of bm.months.entries()) {
+      const t = read(`trial/${month}.json`);
+      const incidents = testMonthIncidents(history.rows, history.start, month)
+        .map(([tt, d, b, ti]) => ({ t: tt, d: `${month}-${String(d).padStart(2, '0')}`, b, type: types[ti] }));
+      for (const city of ['那覇市', '沖縄市', '宮古島市']) {
+        const ids = towns.filter((x) => x.city === city).map((x) => x.id);
+        const fixedTop = ids
+          .map((id) => [id, Object.values((t.base as Base)[id] ?? {}).flat().reduce((a, b) => a + b, 0)] as const)
+          .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+          .map(([id]) => id);
+        const region = meta.cityRegion[city] ?? 'hontou';
+        const ds = t.days[region].map((d: { date: string; ctx: Record<string, number> }) => ({ date: d.date, mult: contextMultipliers({ features: meta.features, types: t.context }, d.ctx) }));
+        for (const k of [5, 10, 15, 20]) {
+          const ev = evaluateMonth({ base: t.base, days: ds, incidents, townIds: ids, k, fixedTop });
+          expect([ev.actualTotal, ev.modelHits, ev.fixedHits], `${city} ${month} ${k}か所`).toEqual(bm.cities[city]![String(k)]![i]);
+        }
       }
     }
   });
