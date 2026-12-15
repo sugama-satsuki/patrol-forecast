@@ -102,7 +102,7 @@ export function addPatrolLayers(map: MachMap, opts: { dark: boolean; photo: bool
       firstSymbol,
     );
   }
-  for (const id of ['history', 'columns', 'route', 'spots', 'incidents']) map.addSource(id, { type: 'geojson', data: EMPTY });
+  for (const id of ['history', 'columns', 'route', 'spot-hits', 'spots', 'incidents']) map.addSource(id, { type: 'geojson', data: EMPTY });
 
   map.addLayer({
     id: 'history', type: 'circle', source: 'history',
@@ -134,6 +134,10 @@ export function addPatrolLayers(map: MachMap, opts: { dark: boolean; photo: bool
     paint: { 'circle-radius': 7, 'circle-color': COLORS.incident, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 },
   });
   map.addLayer({
+    id: 'spot-hits', type: 'circle', source: 'spot-hits',
+    paint: { 'circle-radius': 17, 'circle-color': COLORS.incident, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1 },
+  });
+  map.addLayer({
     id: 'spots', type: 'circle', source: 'spots',
     paint: { 'circle-radius': 12, 'circle-color': opts.dark ? '#ffb020' : COLORS.accent, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 },
   });
@@ -149,6 +153,8 @@ export interface PatrolData {
   columns: unknown;
   route: unknown;
   spots: unknown;
+  /** 被害のあった巡回先。番号の丸の下に赤い輪として出す */
+  spotHits: unknown;
   incidents: unknown;
 }
 
@@ -157,5 +163,6 @@ export function pushPatrolData(map: MachMap, data: PatrolData): void {
   map.getSource('columns')?.setData(data.columns);
   map.getSource('route')?.setData(data.route);
   map.getSource('spots')?.setData(data.spots);
+  map.getSource('spot-hits')?.setData(data.spotHits);
   map.getSource('incidents')?.setData(data.incidents);
 }
