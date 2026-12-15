@@ -22,7 +22,7 @@ import { FEW_INCIDENTS, isFewIncidents, summarizeMonths, type MonthScore } from 
 import { compareWithFixed, formatExpected, rankOf } from './format';
 import { breakdownOf, expectedByType } from './breakdown';
 import { fetchAllEntities, getToken, incidentsToHistory, INCIDENT_ATTRS, testMonthIncidents, WEATHER_ATTRS, weatherToSeries, type HistoryData } from './geonicdb';
-import { hashOf, MODES, modeFromHash, tabOf, type Mode } from './view';
+import { hashOf, MODES, modeFromHash, tabOf, trialToggle, type Mode } from './view';
 import { dateOf, monthlyCounts, monthlyRain, topDays, townCounts, townProfile, crossTab, dayKind, DIMENSIONS, heatBin, heatBins, type CrossTable, type DimKey, type HistoryRow } from './history';
 import { applyFilters, describeFilters, emptyFilters, facetCounts, FILTER_DIMS, funnel, matchesDay, type FilterContext, type FilterKey, type Filters } from './filter';
 import { boundsOf, columnPolygon, isNightBlock, type LngLat } from './geo';
@@ -208,7 +208,7 @@ function seg(name: string, items: Array<{ v: string; label: string }>, cur: stri
 
 const modeHint: Record<Mode, string> = {
   plan: '日付・時間帯を選ぶと、今日の巡回先と回る順番を提案します。',
-  trial: `今日の提案と同じ選び方を、過去のデータで試しています。${meta.backtestTrainEnd.replaceAll('-', '/')} までのデータだけで${monthLabel}の巡回先を選び、実際に起きた被害と答え合わせします。天気はその日の観測値を使います。`,
+  trial: `今日の提案と同じ選び方を、過去のデータで試しています。${meta.backtestTrainEnd.replaceAll('-', '/')} までのデータだけで${monthLabel}の巡回先を選び、実際に起きた被害と比べます。天気はその日の観測値を使います。`,
   history: `巡回先がなぜ選ばれたかを、${history.start.slice(0, 4)}〜${history.end.slice(0, 4)}年の実際の被害で確かめます。予測は入っていません。`,
 };
 const modeField = () => `<p class="field-hint lead">${modeHint[state.mode]}</p>`;
@@ -230,7 +230,16 @@ function setMode(mode: Mode): void {
 
 function renderViews(): void {
   $('views').innerHTML = MODES.map((x) => `<button type="button" data-view="${x.v}" aria-pressed="${tabOf(state.mode) === x.v}">${x.label}</button>`).join('');
+  const t = trialToggle(state.mode);
+  const btn = $('trial-toggle') as HTMLButtonElement;
+  btn.hidden = !t;
+  if (t) {
+    btn.textContent = t.label;
+    btn.dataset.go = t.go;
+    btn.setAttribute('aria-pressed', String(t.pressed));
+  }
 }
+$('trial-toggle').addEventListener('click', (e) => setMode((e.currentTarget as HTMLElement).dataset.go as Mode));
 $('views').addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest('[data-view]') as HTMLElement | null;
   if (b) setMode(b.dataset.view as Mode);
@@ -493,10 +502,9 @@ function render(): void {
     html = `
       <div class="trial-bar">
         <p><b>過去データで試しています</b>巡回先${TAG.pred}は ${meta.backtestTrainEnd.replaceAll('-', '/')} までのデータだけで選び、被害${TAG.fact}は${monthLabel}に実際に起きたものです。</p>
-        <button type="button" class="link" data-go="plan">← 今日の提案に戻る</button>
       </div>
       <section class="block example answer">
-        <h3>答え合わせ</h3>
+        <h3>予測と実データの比較</h3>
         <label class="field-label" for="trial-slot">試す日・時間帯（被害のあった時間帯から選ぶ）</label>
         <select id="trial-slot">${slotOptions}</select>
         <div class="example-card">
@@ -556,10 +564,6 @@ function render(): void {
         ${kpi('巡回先で見込まれる被害（この時間帯）', covered.toFixed(1), '件', `地域全体の見込み ${all.toFixed(1)}件のうち ${all ? Math.round((covered / all) * 100) : 0}%。30日続くと約 ${(covered * 30).toFixed(0)}件分です。`, 'main', TAG.pred)}
         ${kpi('回る距離（直線）', totalDistanceKm(order, townsById).toFixed(1), 'km', `${order.length}か所`, '', '')}
         ${kpi('月の明るさ', String(Math.round(moonIllumination(state.planDate) * 100)), '%', '日付から計算', '', '')}
-      </div>
-      <div class="trial-cta">
-        <p><b>この選び方は当たる？</b>同じ選び方を過去のデータで試し、${monthLabel}に実際に起きた被害と答え合わせできます。</p>
-        <button type="button" class="primary" data-go="trial">過去データで試す</button>
       </div>
       <div class="block">
         <h3>巡回の順番</h3>
@@ -842,11 +846,6 @@ $('results').addEventListener('click', (e) => {
     render();
     return;
   }
-  const go = target.closest('[data-go]') as HTMLElement | null;
-  if (go) {
-    setMode(go.dataset.go as Mode);
-    return;
-  }
   const el = e.target as HTMLElement;
   const focusBtn = el.closest('[data-focus-day]') as HTMLElement | null;
   if (focusBtn) {
@@ -947,7 +946,7 @@ function renderAbout(): void {
       <li>見込みの高い順に巡回先を選び、近い順につないで遠回りを減らします。地図の柱の高さが見込みの大きさです。</li>
     </ul>
     <h3>過去データで試す、の出し方</h3>
-    <p>${monthsLabel}の各月について、その前の月末までのデータだけで学び直して巡回先を選び、その月の実際の被害と照らし合わせました（${monthLabel}なら ${meta.backtestTrainEnd.replaceAll('-', '/')} まで）。答え合わせの日・時間帯は${monthLabel}から選べます。被害が1か月に平均${FEW_INCIDENTS}件未満の地域は、成績が大きくぶれるため、確かな比べにならないと表示します。「救えたかもしれない人」は、巡回先で起きていた被害に、巡回で防げる割合（仮の値）を掛けた推定です。</p>
+    <p>${monthsLabel}の各月について、その前の月末までのデータだけで学び直して巡回先を選び、その月の実際の被害と照らし合わせました（${monthLabel}なら ${meta.backtestTrainEnd.replaceAll('-', '/')} まで）。予測と実データを比べる日・時間帯は${monthLabel}から選べます。被害が1か月に平均${FEW_INCIDENTS}件未満の地域は、成績が大きくぶれるため、確かな比べにならないと表示します。「救えたかもしれない人」は、巡回先で起きていた被害に、巡回で防げる割合（仮の値）を掛けた推定です。</p>
     <h3>GeonicDB</h3>
     <p>犯罪の発生（CrimeIncident ${fmt.format(meta.incidentsTotal)}件）と日ごとの天気（WeatherObserved 3地点）を NGSI-LD のエンティティとして GeonicDB に入れ、画面を開くたびにそこから読んでいます。どのエンティティにも出どころ（source）を持たせ、位置には「町丁目の代表点」であること（locationPrecision）を付けています。</p>
     <p>読み取りには、読み取りだけ・この2種類だけ・このサイトからだけに絞った API キーを使っています。予測のための計算結果（見込みや係数）は、GeonicDB ではなく、このサイトのファイルから読んでいます。</p>
