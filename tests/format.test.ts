@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { compareWithFixed, formatExpected, rankOf, timesOver } from '../src/format';
+import * as format from '../src/format';
+import { compareWithFixed, formatExpected, rankOf } from '../src/format';
 
 describe('見込みの件数の書き方', () => {
   test('柱の高さが違う町丁目は、吹き出しの数字も違って見える（小さな値を 0.00 に丸めない）', () => {
@@ -26,13 +27,9 @@ describe('見込みの順位', () => {
   });
 });
 
-describe('くじ引きと比べて何倍か（見出しの数字）', () => {
-  test('データで選んだ巡回先の被害を、くじ引きの期待値で割り、小数1けたで出す', () => {
-    expect(timesOver(30, 5.4)).toBe(5.6);
-    expect(timesOver(105, 53)).toBe(2);
-  });
-  test('くじ引きの期待値が 0 のときは倍数を出さない（0 で割らない）', () => {
-    expect(timesOver(3, 0)).toBeNull();
+describe('くじ引きとの比べは出さない', () => {
+  test('くじ引きと比べて何倍かを計算する関数を持たない', () => {
+    expect(format).not.toHaveProperty('timesOver');
   });
 });
 

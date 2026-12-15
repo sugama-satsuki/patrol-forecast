@@ -118,7 +118,7 @@ describe('先月の振り返り', () => {
     expect(res.actualTotal).toBe(4);
     expect(res.modelHits).toBe(2);
     expect(res.fixedHits).toBe(1);
-    expect(res.randomExpected).toBeCloseTo(4 / 3);
+    expect(res).not.toHaveProperty('randomExpected');
   });
 
   test('成績表の具体例：被害のあった日・時間帯ごとに、被害の数と巡回先で起きた数を出す', () => {

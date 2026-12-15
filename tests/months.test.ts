@@ -3,34 +3,24 @@ import fs from 'node:fs';
 import { FEW_INCIDENTS, isFewIncidents, summarizeMonths, type MonthScore } from '../src/months';
 import { contextMultipliers, evaluateMonth, type Base } from '../src/model';
 
-const m = (month: string, actual: number, model: number, fixed: number, random: number): MonthScore => ({ month, actual, model, fixed, random });
+const m = (month: string, actual: number, model: number, fixed: number): MonthScore => ({ month, actual, model, fixed });
 
 describe('6か月の成績のまとめ', () => {
-  test('月ごとの倍率の幅と、6か月合計の倍率を出す', () => {
-    const s = summarizeMonths([m('2025-11', 100, 20, 21, 5), m('2025-12', 112, 30, 31, 5.4)]);
-    expect(s.total).toEqual({ actual: 212, model: 50, fixed: 52, random: 10.4 });
-    expect(s.times).toBe(4.8);
-    expect(s.timesMin).toBe(4);
-    expect(s.timesMax).toBe(5.6);
+  test('6か月合計の被害・提案・多発地点の人数を出し、くじ引きとの比べは持たない', () => {
+    const s = summarizeMonths([m('2025-11', 100, 20, 21), m('2025-12', 112, 30, 31)]);
+    expect(s.total).toEqual({ actual: 212, model: 50, fixed: 52 });
+    expect(s).not.toHaveProperty('times');
   });
 
   test('多発地点を毎回まわる方が多かった月と、提案の方が多かった月を数える', () => {
-    const s = summarizeMonths([m('a', 10, 5, 6, 1), m('b', 10, 6, 5, 1), m('c', 10, 5, 5, 1)]);
+    const s = summarizeMonths([m('a', 10, 5, 6), m('b', 10, 6, 5), m('c', 10, 5, 5)]);
     expect(s.modelMore).toBe(1);
     expect(s.fixedMore).toBe(1);
     expect(s.same).toBe(1);
   });
 
-  test('くじ引きの期待値が 0 の月は倍率の幅に入れない', () => {
-    const s = summarizeMonths([m('a', 0, 0, 0, 0), m('b', 10, 4, 4, 2)]);
-    expect(s.timesMin).toBe(2);
-    expect(s.timesMax).toBe(2);
-  });
-
-  test('月が無ければ倍率は出さない', () => {
-    const s = summarizeMonths([]);
-    expect(s.times).toBeNull();
-    expect(s.timesMin).toBeNull();
+  test('月が無ければ人数はすべて 0', () => {
+    expect(summarizeMonths([]).total).toEqual({ actual: 0, model: 0, fixed: 0 });
   });
 });
 
@@ -43,12 +33,16 @@ describe('被害が少ない地域の見分け', () => {
 
 describe('6か月分のデータ', () => {
   const read = (f: string) => JSON.parse(fs.readFileSync(new URL(`../public/data/${f}`, import.meta.url), 'utf8'));
-  const bm = read('backtest_months.json') as { months: Array<{ month: string; trainEnd: string }>; cities: Record<string, Record<string, Array<[number, number, number, number]>>> };
+  const bm = read('backtest_months.json') as { months: Array<{ month: string; trainEnd: string }>; cities: Record<string, Record<string, Array<[number, number, number]>>> };
   const meta = read('meta.json');
 
   test('2025年7月〜12月の6か月で、各月はその前の月末までで学習している', () => {
     expect(bm.months.map((x) => x.month)).toEqual(['2025-07', '2025-08', '2025-09', '2025-10', '2025-11', '2025-12']);
     expect(bm.months.at(-1)!.trainEnd).toBe(meta.backtestTrainEnd);
+  });
+
+  test('各月の行は [地域の被害, 提案, 多発地点を毎回] の3つで、くじ引きの期待値は持たない', () => {
+    for (const byK of Object.values(bm.cities)) for (const rows of Object.values(byK)) for (const row of rows) expect(row).toHaveLength(3);
   });
 
   test('12月の行は、画面の「予測の成績」と同じ計算の結果になっている', () => {
@@ -70,7 +64,7 @@ describe('6か月分のデータ', () => {
       for (const k of [5, 10, 15, 20]) {
         const ev = evaluateMonth({ base, days: ds, incidents, townIds: ids, k, fixedTop });
         const row = bm.cities[city]![String(k)]!.at(-1)!;
-        expect(row).toEqual([ev.actualTotal, ev.modelHits, ev.fixedHits, Math.round(ev.randomExpected * 100) / 100]);
+        expect(row).toEqual([ev.actualTotal, ev.modelHits, ev.fixedHits]);
       }
     }
   });

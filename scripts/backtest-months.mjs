@@ -1,7 +1,7 @@
 // data/backtest/*.json（月ごとの見込み・天気・被害）から、地域・か所数ごとの月ごとの成績を出す。
 // 計算は画面と同じ src/model.ts を使う。
 // 出力: public/data/backtest_months.json
-//   cities[地域][か所数] = 月の順に [地域の被害, 提案の巡回先で起きた被害, 多発地点を毎回まわった場合, くじ引きの期待値]
+//   cities[地域][か所数] = 月の順に [地域の被害, 提案の巡回先で起きた被害, 多発地点を毎回まわった場合]
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,7 +34,7 @@ for (const city of cities) {
     const incidents = m.incidents.map(([t, d, b, ti]) => ({ t, d: `${m.month}-${String(d).padStart(2, '0')}`, b, type: types[ti] }));
     for (const k of KS) {
       const ev = model.evaluateMonth({ base: m.base, days, incidents, townIds: ids, k, fixedTop });
-      out.cities[city][k].push([ev.actualTotal, ev.modelHits, ev.fixedHits, Math.round(ev.randomExpected * 100) / 100]);
+      out.cities[city][k].push([ev.actualTotal, ev.modelHits, ev.fixedHits]);
     }
   }
 }
