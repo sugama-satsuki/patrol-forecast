@@ -5,6 +5,7 @@
   public/data/*.json      デモ画面が読むデータ
   data/ngsi-ld/*.jsonl    GeonicDB に入れる NGSI-LD エンティティ
   data/backtest/*.json    月ごとの成績を出すための途中のデータ（scripts/backtest-months.mjs が読む）
+  public/data/trial/*.json  過去データで試す画面が月ごとに読む、その前の月末までで学習した見込み・係数と、その月の日ごとの天気
 """
 
 import csv
@@ -25,6 +26,7 @@ RAW = os.path.join(ROOT, "data", "raw")
 OUT = os.path.join(ROOT, "public", "data")
 NGSI = os.path.join(ROOT, "data", "ngsi-ld")
 BACKTEST = os.path.join(ROOT, "data", "backtest")
+TRIAL = os.path.join(OUT, "trial")
 
 YEARS = (2023, 2024, 2025)
 DATA_START = "2023-01-01"
@@ -521,15 +523,21 @@ def main():
 
     # 月ごとの成績用：各月の前の月末までで学習した見込みと、その月の天気・被害（画面には直接出さない途中のデータ）
     os.makedirs(BACKTEST, exist_ok=True)
+    os.makedirs(TRIAL, exist_ok=True)
     for month, train_end in backtest_months(TEST_MONTH, BACKTEST_MONTHS):
         if month == TEST_MONTH:
             ctx_m, base_m = ctx_bt, base_bt
         else:
             ctx_m = fit_context(valid, weather, DATA_START, train_end)
             base_m = base_rates(valid, town_ids, towns, DATA_START, train_end)
+        days_m = month_days_out(month)
         with open(os.path.join(BACKTEST, f"{month}.json"), "w", encoding="utf-8") as f:
             json.dump({"month": month, "trainEnd": train_end, "context": ctx_m, "base": base_m,
-                       "days": month_days_out(month), "incidents": month_incidents(month)}, f, ensure_ascii=False, separators=(",", ":"))
+                       "days": days_m, "incidents": month_incidents(month)}, f, ensure_ascii=False, separators=(",", ":"))
+        # 被害は画面が GeonicDB から読むので入れない
+        with open(os.path.join(TRIAL, f"{month}.json"), "w", encoding="utf-8") as f:
+            json.dump({"month": month, "trainEnd": train_end, "context": ctx_m, "base": base_m, "days": days_m},
+                      f, ensure_ascii=False, separators=(",", ":"))
     test_all = sum(1 for r in valid if r["date"].startswith(TEST_MONTH))
 
     # 実績の平均（モデルではなくデータそのもの）
