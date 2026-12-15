@@ -493,11 +493,9 @@ function render(): void {
     }).join('');
     html = `
       <section class="score${few ? ' few' : ''}">
-        <p class="score-lead">データで巡回先を選ぶと、くじ引きの</p>
-        <p class="score-value">${sm.times == null ? '-' : `約${sm.times}`}<small>倍</small> <span class="tag calc">実データで検証</span></p>
         ${few
-          ? `<p class="few-note"><b>この地域は被害が少なく、確かな比べになりません</b>1か月の被害が平均 ${perMonth.toFixed(1)}件（${FEW_INCIDENTS}件未満）のため、1件当たるかどうかで倍率が大きく変わります。</p>`
-          : `<p class="score-range">月ごとに見ても ${sm.timesMin}〜${sm.timesMax}倍</p>`}
+          ? `<p class="few-note"><b>この地域は被害が少なく、確かな比べになりません</b>1か月の被害が平均 ${perMonth.toFixed(1)}件（${FEW_INCIDENTS}件未満）のため、1件当たるかどうかで成績が大きく変わります。</p>`
+          : ''}
         <p class="score-q">${monthsLabel}の6か月に${esc(state.city)}で起きた被害 <b>${fmt.format(tot.actual)}人</b>${TAG.fact} のうち、巡回先で起きていたのは</p>
         <ul class="compare">
           ${row('この提案（データで選ぶ）', tot.model, 'model')}
