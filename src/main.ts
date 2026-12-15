@@ -156,6 +156,30 @@ const coefsAll: Coefs = { features: meta.features, types: ctxAll };
 const [ty, tm] = meta.testMonth.split('-');
 const monthLabel = `${ty}年${Number(tm)}月`;
 const incidents: Incident[] = testInc.map(([t, day, b, ti]) => ({ t, d: `${meta.testMonth}-${String(day).padStart(2, '0')}`, b, type: typeKeys[ti] }));
+const monthLabelOf = (month: string) => `${month.slice(0, 4)}年${Number(month.slice(5))}月`;
+
+/** 過去データで試す月のデータ：その前の月末までで学習した見込み・係数、その月の日ごとの天気と被害（実績） */
+interface TrialMonth { month: string; trainEnd: string; base: Base; coefs: Coefs; days: Record<string, TestDay[]>; incidents: Incident[] }
+const trialMonths = new Map<string, TrialMonth>([[meta.testMonth, { month: meta.testMonth, trainEnd: meta.backtestTrainEnd, base: baseBt, coefs: coefsBt, days: testDays, incidents }]]);
+const trialLoading = new Set<string>();
+/** 月のデータ。まだ読んでいなければ読み始めて null を返し、読み終わったら描き直す */
+function trialMonth(month: string): TrialMonth | null {
+  const hit = trialMonths.get(month);
+  if (hit || trialLoading.has(month)) return hit ?? null;
+  trialLoading.add(month);
+  load<{ month: string; trainEnd: string; base: Base; context: Record<string, TypeCoef>; days: Record<string, TestDay[]> }>(`trial/${month}.json`)
+    .then((t) => {
+      const inc = testMonthIncidents(history.rows, history.start, month).map(([tt, day, b, ti]) => ({ t: tt, d: `${month}-${String(day).padStart(2, '0')}`, b, type: typeKeys[ti] }));
+      trialMonths.set(month, { month, trainEnd: t.trainEnd, base: t.base, coefs: { features: meta.features, types: t.context }, days: t.days, incidents: inc });
+    })
+    .catch((e: Error) => { trialError = `${monthLabelOf(month)}のデータを読めませんでした（${e.message}）`; })
+    .finally(() => { trialLoading.delete(month); render(); });
+  return null;
+}
+let trialError = '';
+/** いま地図・結果に出している過去データの月（今日の提案では12月） */
+const shownTrial = (): TrialMonth => (state.mode === 'trial' ? trialMonths.get(state.trialMonth) : undefined) ?? trialMonths.get(meta.testMonth)!;
+
 const cities = Object.entries(meta.cityTestCounts)
   .filter(([c]) => towns.some((t) => t.city === c))
   .sort((a, b) => b[1] - a[1]);
@@ -175,6 +199,7 @@ const state = {
   k: 10,
   block: 3,
   deter: 0.25,
+  trialMonth: meta.testMonth,
   trialDate: '',
   trialPinned: false,
   planBlock: 3,
@@ -187,10 +212,10 @@ const state = {
 };
 
 const cityTownIds = () => towns.filter((t) => t.city === state.city).map((t) => t.id);
-const regionDays = () => testDays[meta.cityRegion[state.city] ?? 'hontou'] ?? testDays.hontou!;
-const fixedTopFor = (ids: number[]) =>
+const regionDays = (days: Record<string, TestDay[]>) => days[meta.cityRegion[state.city] ?? 'hontou'] ?? days.hontou!;
+const fixedTopFor = (ids: number[], base: Base) =>
   ids
-    .map((id) => [id, Object.values(baseBt[id] ?? {}).flat().reduce((a, b) => a + b, 0)] as const)
+    .map((id) => [id, Object.values(base[id] ?? {}).flat().reduce((a, b) => a + b, 0)] as const)
     .sort((a, b) => b[1] - a[1] || a[0] - b[0])
     .map(([id]) => id);
 const dateLabel = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}（${DOW[new Date(`${d}T00:00:00Z`).getUTCDay()]}）`;
@@ -209,7 +234,7 @@ function seg(name: string, items: Array<{ v: string; label: string }>, cur: stri
 
 const modeHint: Record<Mode, string> = {
   plan: '日付・時間帯を選ぶと、今日の巡回先と回る順番を提案します。',
-  trial: `今日の提案と同じ選び方を、過去のデータで試しています。${meta.backtestTrainEnd.replaceAll('-', '/')} までのデータだけで${monthLabel}の巡回先を選び、実際に起きた被害と比べます。天気はその日の観測値を使います。`,
+  trial: `今日の提案と同じ選び方を、過去のデータで試しています。${monthsLabel}のうち選んだ月について、その前の月末までのデータだけで巡回先を選び、実際に起きた被害と比べます。天気はその日の観測値を使います。`,
   history: `巡回先がなぜ選ばれたかを、${history.start.slice(0, 4)}〜${history.end.slice(0, 4)}年の実際の被害で確かめます。予測は入っていません。`,
 };
 const modeField = () => `<p class="field-hint lead">${modeHint[state.mode]}</p>`;
@@ -312,7 +337,7 @@ function renderForm(): void {
     ${modeField()}
     <div class="field">
       <label class="field-label" for="city">地域</label>
-      <select id="city">${cities.map(([c, n]) => `<option value="${esc(c)}" ${c === state.city ? 'selected' : ''}>${esc(c)}（${Number(tm)}月 ${n}件）</option>`).join('')}</select>
+      <select id="city">${cities.map(([c, n]) => `<option value="${esc(c)}" ${c === state.city ? 'selected' : ''}>${esc(c)}${state.mode === 'trial' ? '' : `（${Number(tm)}月 ${n}件）`}</option>`).join('')}</select>
     </div>
     <div class="field">
       <div class="field-label">巡回するか所数</div>
@@ -407,7 +432,7 @@ function weatherText(d: TestDay): string {
   return `${p}・${t}（気象庁の観測値）`;
 }
 
-const trainEndDay = () => offsetOf(meta.backtestTrainEnd);
+const trainEndDay = () => offsetOf(shownTrial().trainEnd);
 
 /** 町丁目ひとつの過去の被害。過去データで試すときは、予測に使った日までの被害だけを見せる */
 function townDetail(id: number): string {
@@ -415,7 +440,7 @@ function townDetail(id: number): string {
   if (!t) return '';
   const untilDay = state.mode === 'trial' ? trainEndDay() : undefined;
   const p = townProfile(history.rows, id, { start: history.start, types: meta.types.length, untilDay, recent: 5 });
-  const period = `${history.start.slice(0, 4)}年1月〜${untilDay == null ? history.end.replaceAll('-', '/') : meta.backtestTrainEnd.replaceAll('-', '/')}`;
+  const period = `${history.start.slice(0, 4)}年1月〜${untilDay == null ? history.end.replaceAll('-', '/') : shownTrial().trainEnd.replaceAll('-', '/')}`;
   const maxB = Math.max(...p.byBlock, 1);
   const types = p.byType.map((n, i) => [meta.types[i]!.label, n] as const).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
   const blockBars = p.byBlock.map((n, b) =>
@@ -426,7 +451,7 @@ function townDetail(id: number): string {
   }).join('');
   return `<div class="block town-detail" id="town-detail">
     <h3>なぜここか：${esc(t.name)}の過去の被害 <span class="tag fact">実績</span></h3>
-    <p class="small muted">${period}に、この町丁目で届けられた被害です${untilDay == null ? '' : `（${monthLabel}の照らし合わせに使う被害は入れていません）`}${state.mode === 'history' ? '（左の条件では絞っていません）' : ''}。巡回先は、こうした過去の件数をもとに選んでいます。位置は町丁目の代表点です。</p>
+    <p class="small muted">${period}に、この町丁目で届けられた被害です${untilDay == null ? '' : `（${monthLabelOf(shownTrial().month)}の照らし合わせに使う被害は入れていません）`}${state.mode === 'history' ? '（左の条件では絞っていません）' : ''}。巡回先は、こうした過去の件数をもとに選んでいます。位置は町丁目の代表点です。</p>
     ${p.total ? `
     <div class="kpis"><div class="kpi"><div class="kpi-label">被害</div><div class="kpi-value">${fmt.format(p.total)}<small>件</small></div><div class="kpi-sub">${p.byYear.map((y) => `${y.year}年 ${y.n}件`).join('・')}</div></div>
       <div class="kpi"><div class="kpi-label">多い罪種</div><div class="kpi-value small-value">${types.slice(0, 2).map(([l, n]) => `${esc(l)} ${n}件`).join('<br>')}</div></div></div>
@@ -456,8 +481,15 @@ function render(): void {
     return;
   }
   const ids = cityTownIds();
-  const days = regionDays().map((d) => ({ ...d, mult: contextMultipliers(coefsBt, d.ctx) }));
-  const ev = evaluateMonth({ base: baseBt, days, incidents, townIds: ids, k: state.k, fixedTop: fixedTopFor(ids) });
+  const td = state.mode === 'trial' ? trialMonth(state.trialMonth) : shownTrial();
+  if (!td) {
+    renderForm();
+    $('results-body').innerHTML = `<p class="loading-note">${trialError ? esc(trialError) : `${monthLabelOf(state.trialMonth)}のデータを読みこんでいます。`}</p>`;
+    return;
+  }
+  const tdLabel = monthLabelOf(td.month);
+  const days = regionDays(td.days).map((d) => ({ ...d, mult: contextMultipliers(td.coefs, d.ctx) }));
+  const ev = evaluateMonth({ base: td.base, days, incidents: td.incidents, townIds: ids, k: state.k, fixedTop: fixedTopFor(ids, td.base) });
   const best = bestSlot(ev.slots);
   if (state.mode === 'trial' && (!state.trialPinned || !ev.slots.some((x) => x.date === state.trialDate && x.block === state.block))) {
     const first = firstSlot(ev.slots, state.planBlock);
@@ -468,19 +500,19 @@ function render(): void {
   renderForm();
 
   $('place').textContent = state.city;
-  $('facts').innerHTML = `<div><dt>${Number(tm)}月の被害</dt><dd>${fmt.format(ev.actualTotal)}件</dd></div><div><dt>町丁目</dt><dd>${ids.length}</dd></div><div><dt>巡回先</dt><dd>${state.k}か所</dd></div>`;
+  $('facts').innerHTML = `<div><dt>${Number(td.month.slice(5))}月の被害</dt><dd>${fmt.format(ev.actualTotal)}件</dd></div><div><dt>町丁目</dt><dd>${ids.length}</dd></div><div><dt>巡回先</dt><dd>${state.k}か所</dd></div>`;
 
   let html = '';
   let view: MapView;
   if (state.mode === 'trial') {
     const day = days.find((d) => d.date === state.trialDate)!;
-    const risks = blockRisks(baseBt, day.mult, state.block, ids);
+    const risks = blockRisks(td.base, day.mult, state.block, ids);
     const order = orderRoute(pickTopK(risks, state.k), risks, townsById);
     const idSet = new Set(ids);
-    const list = incidents.filter((x) => x.d === day.date && x.b === state.block && idSet.has(x.t));
+    const list = td.incidents.filter((x) => x.d === day.date && x.b === state.block && idSet.has(x.t));
     const chosen = new Set(order);
     const hitTowns = new Set(list.filter((x) => chosen.has(x.t)).map((x) => x.t));
-    view = { risks, order, incidents: list, ids, mult: day.mult, base: baseBt };
+    view = { risks, order, incidents: list, ids, mult: day.mult, base: td.base };
     $('results-for').textContent = `${state.city}・過去データで試す（${dateLabel(day.date)} ${BLOCK_SHORT[state.block]}）・${state.k}か所`;
     const num = (v: number) => (v % 1 ? v.toFixed(1) : fmt.format(v));
     const rows = monthScores();
@@ -499,14 +531,16 @@ function render(): void {
       .sort((a, b) => a.date.localeCompare(b.date) || a.block - b.block)
       .map((x) => `<option value="${x.date}|${x.block}" ${x.date === day.date && x.block === state.block ? 'selected' : ''}>${dateLabel(x.date)} ${BLOCK_SHORT[x.block]}：被害 ${x.actual}件・巡回先で ${x.model}件${best && x.date === best.date && x.block === best.block ? '（いちばん良かった例）' : ''}</option>`)
       .join('');
-    const avg = ev.slots.length ? `${monthLabel}の平均は、被害のあった時間帯ひとつあたり ${(ev.actualTotal / ev.slots.length).toFixed(1)}件中 ${(ev.modelHits / ev.slots.length).toFixed(1)}件です。` : '';
-    const monthRows = rows.map((r) => `<tr class="${r.month === meta.testMonth ? 'now' : ''}${isFewIncidents(r.actual) ? ' few' : ''}"><th>${Number(r.month.slice(5))}月</th><td>${fmt.format(r.actual)}</td><td class="model">${fmt.format(r.model)}</td><td>${fmt.format(r.fixed)}</td></tr>`).join('');
+    const avg = ev.slots.length ? `${tdLabel}の平均は、被害のあった時間帯ひとつあたり ${(ev.actualTotal / ev.slots.length).toFixed(1)}件中 ${(ev.modelHits / ev.slots.length).toFixed(1)}件です。` : '';
+    const monthRows = rows.map((r) => `<tr class="${r.month === td.month ? 'now' : ''}${isFewIncidents(r.actual) ? ' few' : ''}"><th>${Number(r.month.slice(5))}月</th><td>${fmt.format(r.actual)}</td><td class="model">${fmt.format(r.model)}</td><td>${fmt.format(r.fixed)}</td></tr>`).join('');
     html = `
       <div class="trial-bar">
-        <p><b>過去データで試しています</b>巡回先${TAG.pred}は ${meta.backtestTrainEnd.replaceAll('-', '/')} までのデータだけで選び、被害${TAG.fact}は${monthLabel}に実際に起きたものです。</p>
+        <p><b>過去データで試しています</b>巡回先${TAG.pred}は ${td.trainEnd.replaceAll('-', '/')} までのデータだけで選び、被害${TAG.fact}は${tdLabel}に実際に起きたものです。</p>
       </div>
       <section class="block example answer">
         <h3>予測と実データの比較</h3>
+        <label class="field-label" for="trial-month">試す月</label>
+        <select id="trial-month">${backtestMonths.months.map((m) => `<option value="${m.month}" ${m.month === td.month ? 'selected' : ''}>${monthLabelOf(m.month)}（${m.trainEnd.replaceAll('-', '/')} までのデータで予測）</option>`).join('')}</select>
         <label class="field-label" for="trial-slot">試す日・時間帯（被害のあった時間帯から選ぶ）</label>
         <select id="trial-slot">${slotOptions}</select>
         <div class="example-card">
@@ -819,6 +853,14 @@ function renderHistory(): void {
 
 $('results').addEventListener('change', (e) => {
   const el = e.target as HTMLSelectElement;
+  if (el.id === 'trial-month') {
+    state.trialMonth = el.value;
+    state.trialPinned = false;
+    state.focusTown = null;
+    trialError = '';
+    render();
+    return;
+  }
   if (el.id === 'trial-slot') {
     const [d, b] = el.value.split('|');
     state.trialDate = d!;
@@ -948,7 +990,7 @@ function renderAbout(): void {
       <li>見込みの高い順に巡回先を選び、近い順につないで遠回りを減らします。地図の柱の高さが見込みの大きさです。</li>
     </ul>
     <h3>過去データで試す、の出し方</h3>
-    <p>${monthsLabel}の各月について、その前の月末までのデータだけで学び直して巡回先を選び、その月の実際の被害と照らし合わせました（${monthLabel}なら ${meta.backtestTrainEnd.replaceAll('-', '/')} まで）。予測と実データを比べる日・時間帯は${monthLabel}から選べます。被害が1か月に平均${FEW_INCIDENTS}件未満の地域は、成績が大きくぶれるため、確かな比べにならないと表示します。「救えたかもしれない人」は、巡回先で起きていた被害に、巡回で防げる割合（仮の値）を掛けた推定です。</p>
+    <p>${monthsLabel}の各月について、その前の月末までのデータだけで学び直して巡回先を選び、その月の実際の被害と照らし合わせました（${monthLabel}なら ${meta.backtestTrainEnd.replaceAll('-', '/')} まで）。予測と実データを比べる日・時間帯は、${monthsLabel}のどの月からも選べます。被害が1か月に平均${FEW_INCIDENTS}件未満の地域は、成績が大きくぶれるため、確かな比べにならないと表示します。「救えたかもしれない人」は、巡回先で起きていた被害に、巡回で防げる割合（仮の値）を掛けた推定です。</p>
     <h3>GeonicDB</h3>
     <p>犯罪の発生（CrimeIncident ${fmt.format(meta.incidentsTotal)}件）と日ごとの天気（WeatherObserved 3地点）を NGSI-LD のエンティティとして GeonicDB に入れ、画面を開くたびにそこから読んでいます。どのエンティティにも出どころ（source）を持たせ、位置には「町丁目の代表点」であること（locationPrecision）を付けています。</p>
     <p>読み取りには、読み取りだけ・この2種類だけ・このサイトからだけに絞った API キーを使っています。予測のための計算結果（見込みや係数）は、GeonicDB ではなく、このサイトのファイルから読んでいます。</p>
@@ -991,7 +1033,7 @@ function popupTown(id: number): string {
   const pred = predAll.filter((x, i) => i === 0 || x.v >= 0.001).slice(0, 4);
   const untilDay = state.mode === 'trial' ? trainEndDay() : undefined;
   const p = townProfile(history.rows, id, { start: history.start, types: meta.types.length, untilDay });
-  const end = untilDay == null ? history.end : meta.backtestTrainEnd;
+  const end = untilDay == null ? history.end : shownTrial().trainEnd;
   return `<h4>${no >= 0 ? `${no + 1}. ` : ''}${esc(t.name)}</h4>
     <p class="meta">${esc(t.city)}・見込み ${formatExpected(v.risks.get(id) ?? 0)}（${v.risks.size}か所中 ${rank}位）</p>
     <h5>${BLOCK_SHORT[state.block]}の罪種ごとの見込み${TAG.pred}</h5>
