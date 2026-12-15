@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { hashOf, modeFromHash, MODES, tabOf } from '../src/view';
+import { hashOf, modeFromHash, MODES, tabOf, trialToggle } from '../src/view';
 
 describe('画面の切り替え：今日の提案（過去データで試す を含む）・過去の被害', () => {
   test('一番上の切りかえは、今日の提案 → 過去の被害（根拠）の順に2つだけ並び、予測の成績は無い', () => {
@@ -24,5 +24,17 @@ describe('画面の切り替え：今日の提案（過去データで試す を
   test('# が無いか知らない値なら、今日の提案で開く', () => {
     expect(modeFromHash('', 'plan')).toBe('plan');
     expect(modeFromHash('#unknown', 'plan')).toBe('plan');
+  });
+});
+
+describe('左上のパネルの「過去データで試す」ボタン', () => {
+  test('今日の提案では「過去データで試す」を出し、押すと過去データで試すに移る', () => {
+    expect(trialToggle('plan')).toEqual({ go: 'trial', label: '過去データで試す', pressed: false });
+  });
+  test('過去データで試しているときは、同じボタンで今日の提案に戻れる', () => {
+    expect(trialToggle('trial')).toEqual({ go: 'plan', label: '← 今日の提案に戻る', pressed: true });
+  });
+  test('過去の被害ではボタンを出さない', () => {
+    expect(trialToggle('history')).toBeNull();
   });
 });

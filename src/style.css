@@ -262,15 +262,13 @@ details.explain[open] summary { margin-bottom: 4px; }
 
 /* 過去データで試す */
 
-.trial-cta { margin-top: 16px; display: grid; gap: 8px; background: var(--accent-soft); border-radius: 12px; padding: 12px 14px; }
-.trial-cta p { margin: 0; font-size: 12.5px; color: var(--text-muted); }
-.trial-cta p b { display: block; font-size: 14px; color: var(--text); margin-bottom: 2px; }
-button.primary { border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-size: 14px; font-weight: 700; padding: 9px 12px; cursor: pointer; }
-button.primary:hover, button.primary:focus-visible { filter: brightness(1.08); }
-.trial-bar { display: grid; gap: 6px; border-left: 3px solid var(--accent); background: var(--bg-sub); border-radius: 8px; padding: 8px 10px; }
+.trial-toggle { display: block; width: 100%; margin: 0 0 6px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-size: 13px; font-weight: 700; padding: 7px 10px; cursor: pointer; }
+.trial-toggle:hover, .trial-toggle:focus-visible { filter: brightness(1.08); }
+.trial-toggle[aria-pressed='true'] { background: var(--bg-sub); color: var(--accent); }
+.trial-toggle[hidden] { display: none; }
+.trial-bar { display: grid; border-left: 3px solid var(--accent); background: var(--bg-sub); border-radius: 8px; padding: 8px 10px; }
 .trial-bar p { margin: 0; font-size: 12.5px; color: var(--text-muted); }
 .trial-bar p b { display: block; font-size: 13.5px; color: var(--text); margin-bottom: 2px; }
-.trial-bar .link { justify-self: start; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; padding: 0; }
 .answer .field-label { font-size: 12px; margin-bottom: 4px; }
 #results-body > .score { margin-top: 18px; }
 .score h3 { font-size: 13px; margin: 0 0 8px; }

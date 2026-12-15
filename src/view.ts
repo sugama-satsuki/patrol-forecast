@@ -13,6 +13,13 @@ export function tabOf(mode: Mode): Mode {
   return mode === 'trial' ? 'plan' : mode;
 }
 
+/** 左上のパネルの「過去データで試す」ボタン。押すと go の画面に移る。過去の被害では出さない */
+export function trialToggle(mode: Mode): { go: Mode; label: string; pressed: boolean } | null {
+  if (mode === 'plan') return { go: 'trial', label: '過去データで試す', pressed: false };
+  if (mode === 'trial') return { go: 'plan', label: '← 今日の提案に戻る', pressed: true };
+  return null;
+}
+
 const HASH: Record<Mode, string> = { plan: '#plan', trial: '#trial', history: '#history' };
 const ALIAS: Record<string, Mode> = { '#data': 'history', '#review': 'trial' };
 
