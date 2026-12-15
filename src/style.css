@@ -327,3 +327,5 @@ table.months tbody th { text-align: left; font-weight: 600; }
 table.months td.model { font-weight: 700; color: var(--accent); }
 table.months tr.now { background: var(--accent-soft); }
 table.months tr.few td, table.months tr.few th { color: var(--text-muted); font-weight: 400; }
+.major-sum { margin: 8px 0 4px; font-size: 14px; }
+.major-sum .muted { margin-left: 4px; }

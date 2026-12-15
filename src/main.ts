@@ -23,6 +23,7 @@ import { compareWithFixed, formatExpected, rankOf } from './format';
 import { breakdownOf, expectedByType } from './breakdown';
 import { fetchAllEntities, getToken, incidentsToHistory, INCIDENT_ATTRS, testMonthIncidents, WEATHER_ATTRS, weatherToSeries, type HistoryData } from './geonicdb';
 import { firstSlot, hitSpotIds } from './trial';
+import { majorOf, majorRanking, majorTotals, type MajorCrimes } from './major';
 import { hashOf, MODES, modeFromHash, tabOf, trialToggle, type Mode } from './view';
 import { dateOf, monthlyCounts, monthlyRain, topDays, townCounts, townProfile, crossTab, dayKind, DIMENSIONS, heatBin, heatBins, type CrossTable, type DimKey, type HistoryRow } from './history';
 import { applyFilters, describeFilters, emptyFilters, facetCounts, FILTER_DIMS, funnel, matchesDay, type FilterContext, type FilterKey, type Filters } from './filter';
@@ -177,6 +178,19 @@ function trialMonth(month: string): TrialMonth | null {
   return null;
 }
 let trialError = '';
+
+/** 重要犯罪の市町村別の年間件数（県警の統計書）。まだ読んでいなければ読み始めて null を返し、読み終わったら描き直す */
+let majorData: MajorCrimes | null = null;
+let majorState: 'idle' | 'loading' | 'error' = 'idle';
+function majorCrimes(): MajorCrimes | null {
+  if (majorData || majorState !== 'idle') return majorData;
+  majorState = 'loading';
+  load<MajorCrimes>('major_crimes.json')
+    .then((d) => { majorData = d; majorState = 'idle'; })
+    .catch(() => { majorState = 'error'; })
+    .finally(() => { if (state.mode === 'history') render(); });
+  return null;
+}
 /** いま地図・結果に出している過去データの月（今日の提案では12月） */
 const shownTrial = (): TrialMonth => (state.mode === 'trial' ? trialMonths.get(state.trialMonth) : undefined) ?? trialMonths.get(meta.testMonth)!;
 
@@ -707,6 +721,40 @@ function dayItem(day: number, list: HistoryRow[], station: WeatherData['regions'
   </details>`;
 }
 
+function majorBlock(city: string): string {
+  const data = majorCrimes();
+  const head = `<h3>重要犯罪（${data ? `${data.year}年・` : ''}市町村別の年間件数）<span class="tag fact">実績</span></h3>`;
+  if (!data) return `<div class="block" id="major">${head}<p class="muted small">${majorState === 'error' ? '重要犯罪のデータを読めませんでした。' : '読みこんでいます。'}</p></div>`;
+  const totals = majorTotals(data);
+  const typeBars = (counts: number[]) => {
+    const max = Math.max(...counts, 1);
+    return `<ul class="bars">${data.types.map((t, i) => `<li><span>${esc(t)}</span><span class="bar"><span style="width:${(counts[i]! / max) * 100}%"></span></span><span class="n">${counts[i]}件</span></li>`).join('')}</ul>`;
+  };
+  let body: string;
+  const row = city ? majorOf(data, city) : null;
+  if (row) {
+    body = `<p class="major-sum"><strong>${esc(city)}：${row.total}件</strong><span class="muted small">（沖縄県全体は ${totals.total}件${row.rank ? `。41市町村の中で多いほうから${row.rank}番目` : ''}）</span></p>
+      ${row.total ? typeBars(row.counts) : `<p class="muted small">${data.year}年に${esc(city)}で認知された重要犯罪はありません（0件）。</p>`}`;
+  } else {
+    const ranking = majorRanking(data);
+    const max = Math.max(ranking[0]?.total ?? 1, 1);
+    const li = (r: (typeof ranking)[number]) => `<li><span>${esc(r.city)}</span><span class="bar"><span style="width:${(r.total / max) * 100}%"></span></span><span class="n">${r.total}件</span></li>`;
+    const zero = data.cities.filter((c) => c.city !== '不明' && c.counts.every((n) => n === 0)).length;
+    body = `<p class="major-sum"><strong>沖縄県全体：${totals.total}件</strong></p>
+      ${typeBars(totals.byType)}
+      <h3 class="sub">市町村ごと（多い順）</h3>
+      <ul class="bars">${ranking.slice(0, 10).map(li).join('')}</ul>
+      ${ranking.length > 10 ? `<details class="more"><summary>ほかの市町村（${ranking.length - 10}）</summary><ul class="bars">${ranking.slice(10).map(li).join('')}</ul></details>` : ''}
+      ${zero ? `<p class="muted small">ほかの ${zero}市町村は 0件です。</p>` : ''}`;
+  }
+  return `<div class="block" id="major">
+    ${head}
+    <p class="note">殺人・強盗・放火・不同意性交等・略取誘拐・人身売買・不同意わいせつを、警察が${data.year}年の1年間に認知した件数です。上の被害（街頭の盗みなど7罪種）とは別のデータで、左の条件（年・月・時間帯など）では絞っていません。日付や場所の点が無いため、地図と巡回先の提案には入っていません。</p>
+    ${body}
+    ${explain(`出どころは<a href="${esc(data.source.url)}" target="_blank" rel="noopener noreferrer">${esc(data.source.name)}</a>（${esc(data.source.pages)}ページ）です。PDF の表から読み取り、市町村ごとの件数を足した数が、表の県全体の数と罪種ごとに合うことを確かめています。「不明」は、起きた市町村が分からないものです。`)}
+  </div>`;
+}
+
 function renderHistory(): void {
   const h = state.hist;
   renderHistoryForm();
@@ -840,7 +888,8 @@ function renderHistory(): void {
         cross.excluded.unknownHour ? `発生時刻の分からない ${fmt.format(cross.excluded.unknownHour)}件は入れていません。` : '',
         cross.excluded.missingWeather ? `観測値の欠けた日の ${fmt.format(cross.excluded.missingWeather)}件は入れていません。` : '',
       ].join(''))}
-    </div>`;
+    </div>
+    ${majorBlock(h.city)}`;
 
   const focus = top.find((d) => d.day === h.focusDay);
   const focusIncidents: Incident[] = (focus?.rows ?? [])
@@ -1000,7 +1049,7 @@ function renderAbout(): void {
     <ul>
       <li>公開されている最新のデータが ${meta.dataEnd.slice(0, 4)}年分のため、過去データで試すのは ${monthsLabel}の被害です。毎月のデータがあれば、同じしくみで直近の月の成績を出せます。</li>
       <li>警察に届けられた被害だけが対象です。届けが多い地域が「危ない」と出やすく、巡回が増えると届けも増える、という偏りが起こりえます。</li>
-      <li>対象は街頭の盗みなど 7 罪種だけです。殺人・強盗・放火・不同意性交等などの重要犯罪は、事件ごとのデータが公開されていないため入っていません。市町村や交番の受け持ちエリアごとの年間件数は、<a href="https://www.police.pref.okinawa.jp/docs/2025103000014/" target="_blank" rel="noopener noreferrer">沖縄県警察「令和６年犯罪統計書」</a>で見られます。</li>
+      <li>対象は街頭の盗みなど 7 罪種だけです。殺人・強盗・放火・不同意性交等などの重要犯罪は、事件ごとのデータが公開されていないため、予測には入っていません。市町村ごとの年間件数（2024年）は、<a href="https://www.police.pref.okinawa.jp/docs/2025103000014/" target="_blank" rel="noopener noreferrer">沖縄県警察「令和６年犯罪統計書」</a>から読み取り、「過去の被害」の下のほうに別に出しています。</li>
       <li>「過去の多発地点を毎回まわる」とくらべた差は小さく、天気や月の満ち欠けを加えた効果は限られます。</li>
     </ul>`;
 }
