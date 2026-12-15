@@ -32,15 +32,16 @@
       <div class="results-head">
         <h2 id="results-title">結果</h2>
         <p class="results-for" id="results-for"></p>
+        <nav class="sect-nav" id="sect-nav" aria-label="結果の中の項目へ移動"></nav>
       </div>
       <div id="results-body"></div>
-      <details class="more" id="patterns">
-        <summary>参考：天気・月の満ち欠け・曜日で件数はどう変わるか</summary>
-        <div id="patterns-body"></div>
+      <details class="sect" id="patterns" data-nav="天気・曜日">
+        <summary><span class="sect-title">天気・月の満ち欠け・曜日で件数はどう変わるか</span><span class="sect-lead">参考</span></summary>
+        <div class="sect-body" id="patterns-body"></div>
       </details>
-      <details class="more" id="about">
-        <summary>この計算の確かさ（データ・出典）</summary>
-        <div id="about-body" class="prose"></div>
+      <details class="sect" id="about" data-nav="データ・出典">
+        <summary><span class="sect-title">この計算の確かさ</span><span class="sect-lead">使っているデータ・しくみ・限界</span></summary>
+        <div class="sect-body prose" id="about-body"></div>
       </details>
     </aside>
 

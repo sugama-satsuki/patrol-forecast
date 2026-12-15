@@ -72,7 +72,7 @@ body.dark #map { background: #10161d; }
 
 .panel { top: calc(var(--gap) * 2 + var(--title-h, 170px)); bottom: var(--gap); width: 300px; padding: 14px 16px; overflow-y: auto; }
 .panel.left { left: var(--gap); }
-.panel.right { right: var(--gap); top: var(--gap); width: 360px; }
+.panel.right { right: var(--gap); top: var(--gap); width: 380px; }
 .panel h2 { font-size: 15px; margin-bottom: 10px; }
 
 .basemap { top: var(--gap); left: 50%; transform: translateX(-50%); padding: 4px; width: 300px; }
@@ -221,7 +221,7 @@ details.day .focus[aria-pressed='true'] { background: var(--accent); color: #fff
 .recent li span { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 
 /* 結果の欄の読みやすさ */
-@media (min-width: 1280px) { .panel.right { width: 400px; } }
+@media (min-width: 1280px) { .panel.right { width: 440px; } }
 #results-body > .block, #results-body > section + .block { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--bg-sub-strong); }
 .block h3 { font-size: 14px; font-weight: 700; margin-bottom: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; }
 .block h3.sub { font-size: 13px; margin-top: 10px; }
@@ -329,3 +329,35 @@ table.months tr.now { background: var(--accent-soft); }
 table.months tr.few td, table.months tr.few th { color: var(--text-muted); font-weight: 400; }
 .major-sum { margin: 8px 0 4px; font-size: 14px; }
 .major-sum .muted { margin-left: 4px; }
+
+/* 右のパネル：目次・開け閉めできる項目・文字の大きさ */
+.panel.right { font-size: 14px; }
+.panel.right .results-head h2 { font-size: 17px; }
+.panel.right .results-for { font-size: 13px; }
+.sect-nav { display: flex; gap: 6px; margin-top: 10px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.sect-nav::-webkit-scrollbar { display: none; }
+.sect-nav:empty { display: none; }
+.sect-nav button { flex: none; min-height: 32px; border: 1px solid var(--bg-sub-strong); background: var(--bg-sub); color: var(--text); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.sect-nav button:hover { border-color: var(--accent); }
+.sect-nav button[aria-current='true'] { background: var(--accent); border-color: var(--accent); color: #fff; }
+details.sect { margin-top: 14px; border-top: 1px solid var(--bg-sub-strong); scroll-margin-top: calc(var(--head-h, 120px) + 4px); }
+details.sect > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; padding: 12px 2px 10px; border-radius: 8px; }
+details.sect > summary::-webkit-details-marker { display: none; }
+details.sect > summary::after { content: '▾'; grid-row: 1 / span 2; grid-column: 2; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--bg-sub); color: var(--text-muted); font-size: 16px; transition: transform 0.15s; }
+details.sect:not([open]) > summary::after { transform: rotate(-90deg); }
+details.sect > summary:hover .sect-title { color: var(--accent); }
+details.sect > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sect-title { font-size: 16px; font-weight: 800; line-height: 1.4; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; }
+.sect-lead { grid-column: 1; font-size: 13.5px; font-weight: 700; color: var(--accent); }
+details.sect[open] > summary .sect-lead { color: var(--text-muted); font-weight: 600; }
+.sect-body { padding-bottom: 6px; }
+#results-body > details.sect:first-child { margin-top: 0; border-top: 0; }
+.panel.right .note { font-size: 13.5px; line-height: 1.6; }
+.panel.right .bars li, .panel.right .bars.towns button { font-size: 14px; }
+.panel.right .kpi-label, .panel.right .kpi-sub { font-size: 13px; }
+.panel.right details.explain { font-size: 13px; }
+.panel.right .prose p, .panel.right .prose li { font-size: 13.5px; line-height: 1.65; }
+.panel.right .prose h3 { font-size: 15px; margin: 14px 0 4px; }
+.panel.right .block h3.sub { font-size: 14px; }
+.panel.right .score h3, .panel.right .example h3 { font-size: 15px; }
+@media (min-width: 1024px) { .sect-nav { flex-wrap: wrap; overflow: visible; } }
