@@ -142,3 +142,9 @@ export function describeFilters(f: Filters, c: FilterContext, where: string): st
   if (f.lock.length) extra.push(`施錠：${labelsOf(FILTER_DIMS.find((d) => d.key === 'lock')!, c, f.lock).join('・')}`);
   return `${when.length ? `${when.join('・')}に、` : ''}${where}で起きた${types.length ? types.join('・') : '、すべての被害'}${extra.length ? `（${extra.join('、')}）` : ''}`;
 }
+
+/** 選んでいる項目の名前を、FILTER_DIMS の順に並べた見出し */
+export function activeFilterLabel(f: Filters): string {
+  const names = FILTER_DIMS.filter((d) => f[d.key].length).map((d) => d.name);
+  return names.length ? `${names.join('・')}で絞っています（${names.length}つ）` : '絞っていません';
+}

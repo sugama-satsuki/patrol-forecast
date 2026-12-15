@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { applyFilters, describeFilters, emptyFilters, facetCounts, FILTER_DIMS, funnel, matchesDay, type FilterContext } from '../src/filter';
+import { activeFilterLabel, applyFilters, describeFilters, emptyFilters, facetCounts, FILTER_DIMS, funnel, matchesDay, type FilterContext } from '../src/filter';
 import type { HistoryRow } from '../src/history';
 
 // 2023-01-02（月）から：0=月 雨5mm 18℃、1=火 降らない 31℃、2=水 大雨 22℃、3=木 欠測
@@ -94,5 +94,18 @@ describe('絞り込み：条件を文にする', () => {
   test('場所と施錠は、後ろにかっこで書く', () => {
     const f = { ...emptyFilters(), place: [1], lock: [0] };
     expect(describeFilters(f, ctx, '沖縄県全体')).toBe('沖縄県全体で起きた、すべての被害（場所：駐車（輪）場、施錠：施錠せず）');
+  });
+});
+
+describe('いま絞っている条件の見出し（左のパネル）', () => {
+  test('何も選んでいなければ「絞っていません」', () => {
+    expect(activeFilterLabel(emptyFilters())).toBe('絞っていません');
+  });
+  test('選んだ項目の名前を、左のパネルに並ぶ順で数と一緒に出す', () => {
+    const f = { ...emptyFilters(), weather: [1], block: [3], year: [2024] };
+    expect(activeFilterLabel(f)).toBe('年・時間帯・天気で絞っています（3つ）');
+  });
+  test('同じ項目で2つ選んでも、項目としては1つと数える', () => {
+    expect(activeFilterLabel({ ...emptyFilters(), month: [1, 2] })).toBe('月で絞っています（1つ）');
   });
 });
