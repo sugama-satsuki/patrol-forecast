@@ -22,6 +22,7 @@ import { FEW_INCIDENTS, isFewIncidents, summarizeMonths, type MonthScore } from 
 import { compareWithFixed, formatExpected, rankOf } from './format';
 import { breakdownOf, expectedByType } from './breakdown';
 import { fetchAllEntities, getToken, incidentsToHistory, INCIDENT_ATTRS, testMonthIncidents, WEATHER_ATTRS, weatherToSeries, type HistoryData } from './geonicdb';
+import { firstSlot, hitSpotIds } from './trial';
 import { hashOf, MODES, modeFromHash, tabOf, trialToggle, type Mode } from './view';
 import { dateOf, monthlyCounts, monthlyRain, topDays, townCounts, townProfile, crossTab, dayKind, DIMENSIONS, heatBin, heatBins, type CrossTable, type DimKey, type HistoryRow } from './history';
 import { applyFilters, describeFilters, emptyFilters, facetCounts, FILTER_DIMS, funnel, matchesDay, type FilterContext, type FilterKey, type Filters } from './filter';
@@ -459,9 +460,10 @@ function render(): void {
   const ev = evaluateMonth({ base: baseBt, days, incidents, townIds: ids, k: state.k, fixedTop: fixedTopFor(ids) });
   const best = bestSlot(ev.slots);
   if (state.mode === 'trial' && (!state.trialPinned || !ev.slots.some((x) => x.date === state.trialDate && x.block === state.block))) {
+    const first = firstSlot(ev.slots, state.planBlock);
     state.trialPinned = false;
-    state.trialDate = best?.date ?? days[0]!.date;
-    state.block = best?.block ?? state.block;
+    state.trialDate = first?.date ?? days[0]!.date;
+    state.block = first?.block ?? state.planBlock;
   }
   renderForm();
 
@@ -495,7 +497,7 @@ function render(): void {
     const isBest = best != null && best.date === day.date && best.block === state.block;
     const slotOptions = [...ev.slots]
       .sort((a, b) => a.date.localeCompare(b.date) || a.block - b.block)
-      .map((x) => `<option value="${x.date}|${x.block}" ${x.date === day.date && x.block === state.block ? 'selected' : ''}>${dateLabel(x.date)} ${BLOCK_SHORT[x.block]}：被害 ${x.actual}件・巡回先で ${x.model}件</option>`)
+      .map((x) => `<option value="${x.date}|${x.block}" ${x.date === day.date && x.block === state.block ? 'selected' : ''}>${dateLabel(x.date)} ${BLOCK_SHORT[x.block]}：被害 ${x.actual}件・巡回先で ${x.model}件${best && x.date === best.date && x.block === best.block ? '（いちばん良かった例）' : ''}</option>`)
       .join('');
     const avg = ev.slots.length ? `${monthLabel}の平均は、被害のあった時間帯ひとつあたり ${(ev.actualTotal / ev.slots.length).toFixed(1)}件中 ${(ev.modelHits / ev.slots.length).toFixed(1)}件です。` : '';
     const monthRows = rows.map((r) => `<tr class="${r.month === meta.testMonth ? 'now' : ''}${isFewIncidents(r.actual) ? ' few' : ''}"><th>${Number(r.month.slice(5))}月</th><td>${fmt.format(r.actual)}</td><td class="model">${fmt.format(r.model)}</td><td>${fmt.format(r.fixed)}</td></tr>`).join('');
@@ -515,7 +517,7 @@ function render(): void {
         </div>
         <h4 class="route-h">この時間帯の巡回先 ${order.length}か所 <span class="small muted"><span class="tagh"></span>＝被害あり・押すと、なぜ選ばれたかが出ます</span></h4>
         ${routeChips(order, hitTowns)}
-        <p class="note">地図の赤い点が実際の被害、番号が巡回先です。</p>
+        <p class="note">地図の赤い点が実際の被害、番号が巡回先です。被害のあった巡回先は、番号の丸を赤い輪で囲んでいます。</p>
       </section>
       <section class="score${few ? ' few' : ''}">
         <h3>6か月で試した成績 <span class="tag calc">実データで検証</span></h3>
@@ -1072,6 +1074,7 @@ function pushMap(): void {
   const fc = (features: unknown[]) => ({ type: 'FeatureCollection', features });
   const rank = rankOf(v.risks);
   const hist = v.history ?? [];
+  const hits = hitSpotIds(v.order, v.incidents);
   const maxH = Math.max(hist[0]?.n ?? 1, 1);
   pushPatrolData(map, {
     history: fc(
@@ -1100,6 +1103,9 @@ function pushMap(): void {
         geometry: { type: 'Point', coordinates: pt(id) },
         properties: { id, no: i + 1, tip: `${i + 1}. ${townsById.get(id)!.name}（見込み ${formatExpected(v.risks.get(id)!)}・${mainType(v.base, id, v.mult, state.block)}）` },
       })),
+    ),
+    spotHits: fc(
+      v.order.filter((id) => hits.has(id)).map((id) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pt(id) }, properties: { id } })),
     ),
     incidents: fc(
       v.incidents.map((x) => ({
