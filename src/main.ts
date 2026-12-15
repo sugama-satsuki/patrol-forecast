@@ -27,7 +27,7 @@ import { majorOf, majorRanking, majorTotals, type MajorCrimes } from './major';
 import { activeSection, isOpen, sectionHtml } from './sections';
 import { hashOf, MODES, modeFromHash, tabOf, trialToggle, type Mode } from './view';
 import { dateOf, monthlyCounts, monthlyRain, topDays, townCounts, townProfile, crossTab, dayKind, DIMENSIONS, heatBin, heatBins, type CrossTable, type DimKey, type HistoryRow } from './history';
-import { applyFilters, describeFilters, emptyFilters, facetCounts, FILTER_DIMS, funnel, matchesDay, type FilterContext, type FilterKey, type Filters } from './filter';
+import { activeFilterLabel, applyFilters, describeFilters, emptyFilters, facetCounts, FILTER_DIMS, funnel, matchesDay, type FilterContext, type FilterKey, type Filters } from './filter';
 import { boundsOf, columnPolygon, isNightBlock, type LngLat } from './geo';
 import { addPatrolLayers, BASEMAPS, createMap, loadMachGl, pushPatrolData, styleUrl, type BasemapKind, type MachMap, type MapMouseEvent } from './map';
 
@@ -333,23 +333,27 @@ function renderHistoryForm(): void {
   }).join('');
   $('form').innerHTML = `
     ${modeField()}
+    <h3 class="lgroup">どこを見るか</h3>
     <div class="field">
       <label class="field-label" for="hist-city">地域</label>
       <select id="hist-city"><option value="">沖縄県全体（${fmt.format(history.rows.length)}件）</option>${histCities
         .map(([c, n]) => `<option value="${esc(c)}" ${c === h.city ? 'selected' : ''}>${esc(c)}（${fmt.format(n)}件）</option>`)
         .join('')}</select>
     </div>
-    <div class="field">
-      <div class="field-label"><span>条件の組み合わせ</span>${anyActive ? '<button type="button" class="link" data-fclear-all>すべて外す</button>' : ''}</div>
-      <p class="field-hint">押すたびに選ぶ・外すが切り替わります。同じ項目の中は「または」、項目どうしは「かつ」でつなぎます。数字は、ほかの条件のままそれを選んだときの件数です。</p>
-      ${groups}
-    </div>`;
+    <h3 class="lgroup">条件で絞る</h3>
+    <div class="fstatus ${anyActive ? 'on' : ''}">
+      <span>${esc(activeFilterLabel(h.f))}</span>
+      ${anyActive ? '<button type="button" class="link" data-fclear-all>すべて外す</button>' : ''}
+    </div>
+    <div class="fgroups">${groups}</div>
+    <details class="explain"><summary>条件の選び方</summary><p>項目を開いて、押すたびに選ぶ・外すが切り替わります。同じ項目の中は「または」、項目どうしは「かつ」でつなぎます。数字は、ほかの条件のままそれを選んだときの件数です。</p></details>`;
 }
 
 function renderForm(): void {
   const illum = moonIllumination(state.planDate);
   $('form').innerHTML = `
     ${modeField()}
+    <h3 class="lgroup">どこを回るか</h3>
     <div class="field">
       <label class="field-label" for="city">地域</label>
       <select id="city">${cities.map(([c, n]) => `<option value="${esc(c)}" ${c === state.city ? 'selected' : ''}>${esc(c)}${state.mode === 'trial' ? '' : `（${Number(tm)}月 ${n}件）`}</option>`).join('')}</select>
@@ -359,14 +363,16 @@ function renderForm(): void {
       ${seg('k', [5, 10, 15, 20].map((k) => ({ v: String(k), label: `${k}か所` })), String(state.k))}
     </div>
     ${state.mode === 'trial' ? '' : `
+    <h3 class="lgroup">いつ回るか</h3>
     <div class="field"><label class="field-label" for="plan-date">日付</label><input type="date" id="plan-date" value="${state.planDate}"></div>
-    <div class="field"><div class="field-label">天気</div>${seg('weather', WEATHERS.map((w) => ({ v: w.key, label: w.name })), state.weather)}</div>
-    <div class="field"><div class="field-label"><span>最高気温</span><output>${state.tmax}℃</output></div><input type="range" id="tmax" min="10" max="35" step="1" value="${state.tmax}"></div>
     <div class="field">
       <div class="field-label">時間帯</div>
       ${seg('block', BLOCKS.map((b, i) => ({ v: String(i), label: b })), String(state.block), 'wrap')}
       <p class="field-hint">月の明るさ ${Math.round(illum * 100)}%（日付から計算）。夜と深夜は地図も夜にします。</p>
-    </div>`}`;
+    </div>
+    <h3 class="lgroup">その日の天気</h3>
+    <div class="field"><div class="field-label">天気</div>${seg('weather', WEATHERS.map((w) => ({ v: w.key, label: w.name })), state.weather)}</div>
+    <div class="field"><div class="field-label"><span>最高気温</span><output>${state.tmax}℃</output></div><input type="range" id="tmax" min="10" max="35" step="1" value="${state.tmax}"></div>`}`;
 }
 
 $('form').addEventListener('click', (e) => {
