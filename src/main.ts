@@ -24,6 +24,7 @@ import { breakdownOf, expectedByType } from './breakdown';
 import { fetchAllEntities, getToken, incidentsToHistory, INCIDENT_ATTRS, testMonthIncidents, WEATHER_ATTRS, weatherToSeries, type HistoryData } from './geonicdb';
 import { firstSlot, hitSpotIds } from './trial';
 import { majorOf, majorRanking, majorTotals, type MajorCrimes } from './major';
+import { activeSection, isOpen, sectionHtml } from './sections';
 import { hashOf, MODES, modeFromHash, tabOf, trialToggle, type Mode } from './view';
 import { dateOf, monthlyCounts, monthlyRain, topDays, townCounts, townProfile, crossTab, dayKind, DIMENSIONS, heatBin, heatBins, type CrossTable, type DimKey, type HistoryRow } from './history';
 import { applyFilters, describeFilters, emptyFilters, facetCounts, FILTER_DIMS, funnel, matchesDay, type FilterContext, type FilterKey, type Filters } from './filter';
@@ -499,6 +500,7 @@ function render(): void {
   if (!td) {
     renderForm();
     $('results-body').innerHTML = `<p class="loading-note">${trialError ? esc(trialError) : `${monthLabelOf(state.trialMonth)}のデータを読みこんでいます。`}</p>`;
+    renderSectNav();
     return;
   }
   const tdLabel = monthLabelOf(td.month);
@@ -551,8 +553,7 @@ function render(): void {
       <div class="trial-bar">
         <p><b>過去データで試しています</b>巡回先${TAG.pred}は ${td.trainEnd.replaceAll('-', '/')} までのデータだけで選び、被害${TAG.fact}は${tdLabel}に実際に起きたものです。</p>
       </div>
-      <section class="block example answer">
-        <h3>予測と実データの比較</h3>
+      ${sect('answer', '予測と実データの比較', '予測と実データの比較', `被害 ${list.length}件のうち、巡回先で ${hits.length}件`, `<div class="example answer">
         <label class="field-label" for="trial-month">試す月</label>
         <select id="trial-month">${backtestMonths.months.map((m) => `<option value="${m.month}" ${m.month === td.month ? 'selected' : ''}>${monthLabelOf(m.month)}（${m.trainEnd.replaceAll('-', '/')} までのデータで予測）</option>`).join('')}</select>
         <label class="field-label" for="trial-slot">試す日・時間帯（被害のあった時間帯から選ぶ）</label>
@@ -566,9 +567,8 @@ function render(): void {
         <h4 class="route-h">この時間帯の巡回先 ${order.length}か所 <span class="small muted"><span class="tagh"></span>＝被害あり・押すと、なぜ選ばれたかが出ます</span></h4>
         ${routeChips(order, hitTowns)}
         <p class="note">地図の赤い点が実際の被害、番号が巡回先です。被害のあった巡回先は、番号の丸を赤い輪で囲んでいます。</p>
-      </section>
-      <section class="score${few ? ' few' : ''}">
-        <h3>6か月で試した成績 <span class="tag calc">実データで検証</span></h3>
+      </div>`, true)}
+      ${sect('score', '6か月の成績', '6か月で試した成績 <span class="tag calc">実データで検証</span>', `この提案 ${num(tot.model)}人・多発地点 ${num(tot.fixed)}人`, `<div class="score${few ? ' few' : ''}">
         ${few
           ? `<p class="few-note"><b>この地域は被害が少なく、確かな比べになりません</b>1か月の被害が平均 ${perMonth.toFixed(1)}件（${FEW_INCIDENTS}件未満）のため、1件当たるかどうかで成績が大きく変わります。</p>`
           : ''}
@@ -585,7 +585,7 @@ function render(): void {
           <tbody>${monthRows}</tbody>
         </table>
         <p class="score-note">各月とも、その前の月末までのデータだけで巡回先を選び、その月の実際の被害と照らし合わせました。人数は巡回先で起きていた被害で、1件＝被害に遭った1人です。${rows.some((r) => isFewIncidents(r.actual)) ? `薄い字の月は被害が${FEW_INCIDENTS}件未満で、成績が大きくぶれます。` : ''}</p>
-      </section>
+      </div>`, true)}
       ${focusIn(order)}
       <details class="more est-more" id="est-more" ${state.estOpen ? 'open' : ''}>
         <summary>参考：救えたかもしれない人（推定）</summary>
@@ -615,20 +615,67 @@ function render(): void {
         ${kpi('回る距離（直線）', totalDistanceKm(order, townsById).toFixed(1), 'km', `${order.length}か所`, '', '')}
         ${kpi('月の明るさ', String(Math.round(moonIllumination(state.planDate) * 100)), '%', '日付から計算', '', '')}
       </div>
-      <div class="block">
-        <h3>巡回の順番</h3>
+      ${sect('route', '巡回の順番', '巡回の順番', `${order.length}か所・1番目は ${order.length ? esc(townsById.get(order[0]!)!.name) : '-'}`, `
         <p class="note">見込みの高い町丁目から始め、近い順につないでいます。押すと、その町丁目の過去の被害（なぜ選ばれたか）が下に出ます。</p>
-        ${routeList(order, risks, baseAll, mult, null)}
-      </div>
+        ${routeList(order, risks, baseAll, mult, null)}`, true)}
       ${focusIn(order)}`;
   }
   $('results-body').innerHTML = html;
+  renderSectNav();
   lastView = view;
   setNight(isNightBlock(state.block));
   pushMap();
 }
 
+// ---------- 右のパネルの目次 ----------
+/** 右のパネルの開け閉めできる項目から目次を作り直す */
+function renderSectNav(): void {
+  const items = [...$('results').querySelectorAll<HTMLDetailsElement>('details.sect')].filter((d) => !d.hidden);
+  $('sect-nav').innerHTML = items
+    .map((d) => `<button type="button" data-goto="${d.id}" aria-current="false">${esc(d.dataset.nav ?? '')}</button>`)
+    .join('');
+  markSectNav();
+}
+
+/** スクロールに合わせて、いま見ている項目の目次に印を付ける */
+function markSectNav(): void {
+  const panel = $('results');
+  const head = panel.querySelector<HTMLElement>('.results-head')!;
+  panel.style.setProperty('--head-h', `${head.offsetHeight}px`);
+  const line = head.getBoundingClientRect().bottom + 24;
+  const items = [...panel.querySelectorAll<HTMLDetailsElement>('details.sect')].filter((d) => !d.hidden).map((d) => ({ id: d.id, top: d.getBoundingClientRect().top }));
+  const cur = panel.scrollTop + panel.clientHeight >= panel.scrollHeight - 4 ? items.at(-1)?.id ?? null : activeSection(items, line);
+  const nav = $('sect-nav');
+  for (const b of nav.querySelectorAll<HTMLButtonElement>('button')) {
+    const on = b.dataset.goto === cur;
+    if (on && b.getAttribute('aria-current') !== 'true' && nav.scrollWidth > nav.clientWidth) {
+      nav.scrollTo({ left: b.offsetLeft - nav.offsetLeft - 16, behavior: 'smooth' });
+    }
+    b.setAttribute('aria-current', String(on));
+  }
+}
+
+$('sect-nav').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-goto]');
+  if (!b) return;
+  const d = document.getElementById(b.dataset.goto!) as HTMLDetailsElement | null;
+  if (!d) return;
+  d.open = true;
+  d.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  d.querySelector('summary')?.focus({ preventScroll: true });
+});
+$('results').addEventListener('toggle', (e) => {
+  const d = e.target as HTMLElement;
+  if (d instanceof HTMLDetailsElement && d.classList.contains('sect') && d.id.startsWith('sec-')) sectOpen.set(d.id.slice(4), d.open);
+  markSectNav();
+}, true);
+$('results').addEventListener('scroll', () => markSectNav(), { passive: true });
+
 // ---------- 過去の記録 ----------
+const sectOpen = new Map<string, boolean>();
+const sect = (id: string, nav: string, title: string, lead: string, body: string, initial: boolean) =>
+  sectionHtml({ id, nav, title, lead, body, open: isOpen(sectOpen, id, initial) });
+const dimName = (k: DimKey) => DIMENSIONS.find((d) => d.key === k)?.name ?? k;
 const explain = (html: string) => html && `<details class="explain"><summary>この数字について</summary><p>${html}</p></details>`;
 const HEAT = ['#cce3fd', '#6aabf1', '#2370cd', '#0e3d7e'];
 const heatColor = (v: number, max: number) => { const k = heatBin(v, max); return k < 0 ? 'var(--bg-sub-strong)' : HEAT[k]!; };
@@ -723,8 +770,8 @@ function dayItem(day: number, list: HistoryRow[], station: WeatherData['regions'
 
 function majorBlock(city: string): string {
   const data = majorCrimes();
-  const head = `<h3>重要犯罪（${data ? `${data.year}年・` : ''}市町村別の年間件数）<span class="tag fact">実績</span></h3>`;
-  if (!data) return `<div class="block" id="major">${head}<p class="muted small">${majorState === 'error' ? '重要犯罪のデータを読めませんでした。' : '読みこんでいます。'}</p></div>`;
+  const title = `重要犯罪（${data ? `${data.year}年・` : ''}市町村別）<span class="tag fact">実績</span>`;
+  if (!data) return sect('major', '重要犯罪', title, '', `<p class="muted small">${majorState === 'error' ? '重要犯罪のデータを読めませんでした。' : '読みこんでいます。'}</p>`, false);
   const totals = majorTotals(data);
   const typeBars = (counts: number[]) => {
     const max = Math.max(...counts, 1);
@@ -747,12 +794,11 @@ function majorBlock(city: string): string {
       ${ranking.length > 10 ? `<details class="more"><summary>ほかの市町村（${ranking.length - 10}）</summary><ul class="bars">${ranking.slice(10).map(li).join('')}</ul></details>` : ''}
       ${zero ? `<p class="muted small">ほかの ${zero}市町村は 0件です。</p>` : ''}`;
   }
-  return `<div class="block" id="major">
-    ${head}
+  const lead = row ? `${esc(city)} ${row.total}件` : `沖縄県全体 ${totals.total}件`;
+  return sect('major', '重要犯罪', title, lead, `
     <p class="note">殺人・強盗・放火・不同意性交等・略取誘拐・人身売買・不同意わいせつを、警察が${data.year}年の1年間に認知した件数です。上の被害（街頭の盗みなど7罪種）とは別のデータで、左の条件（年・月・時間帯など）では絞っていません。日付や場所の点が無いため、地図と巡回先の提案には入っていません。</p>
     ${body}
-    ${explain(`出どころは<a href="${esc(data.source.url)}" target="_blank" rel="noopener noreferrer">${esc(data.source.name)}</a>（${esc(data.source.pages)}ページ）です。PDF の表から読み取り、市町村ごとの件数を足した数が、表の県全体の数と罪種ごとに合うことを確かめています。「不明」は、起きた市町村が分からないものです。`)}
-  </div>`;
+    ${explain(`出どころは<a href="${esc(data.source.url)}" target="_blank" rel="noopener noreferrer">${esc(data.source.name)}</a>（${esc(data.source.pages)}ページ）です。PDF の表から読み取り、市町村ごとの件数を足した数が、表の県全体の数と罪種ごとに合うことを確かめています。「不明」は、起きた市町村が分からないものです。`)}`, false);
 }
 
 function renderHistory(): void {
@@ -816,11 +862,9 @@ function renderHistory(): void {
   const perDayKpi = kpi('1日あたり', perDay(rows.length, dayList.length).toFixed(1), '件', `条件に合う ${fmt.format(dayList.length)}日で割った平均`, '', TAG.fact);
   const stepMax = Math.max(steps[0]!.n, 1);
   const funnelHtml = steps.length > 1
-    ? `<div class="block">
-      <h3>絞り込みの流れ</h3>
+    ? sect('funnel', '絞り込み', '絞り込みの流れ', `${fmt.format(steps[0]!.n)}件 → ${fmt.format(steps.at(-1)!.n)}件`, `
       <ol class="funnel">${steps.map((st, i) => `<li><span class="fl">${i ? '＋ ' : ''}${esc(st.label)}</span><span class="bar"><span style="width:${(st.n / stepMax) * 100}%"></span></span><span class="n">${fmt.format(st.n)}件</span></li>`).join('')}</ol>
-      <p class="small muted">${esc(place)}の被害に、選んだ条件を上から順に重ねたときの件数です。<span class="tag fact">実績</span></p>
-    </div>`
+      <p class="small muted">${esc(place)}の被害に、選んだ条件を上から順に重ねたときの件数です。<span class="tag fact">実績</span></p>`, true)
     : '';
 
   const topN = tc.slice(0, 10);
@@ -832,9 +876,8 @@ function renderHistory(): void {
       ${perDayKpi}
       ${kpi('いちばん多い月', peak && peak.n ? `${Number(peak.month.slice(5))}月` : '-', peak && peak.n ? `${peak.month.slice(0, 4)}年` : '', peak && peak.n ? `${peak.n}件` : '被害なし', '', TAG.fact)}
     </div>
-    <div class="block">
-      <h3>被害の多い町丁目（巡回先の候補になる場所）<span class="tag fact">実績</span><span class="tag est">代表点</span></h3>
-      <p class="note">巡回先は、こうした過去の件数をもとに選んでいます。押すと、その町丁目の時間帯ごとの被害と最近の被害が出ます。</p>
+    ${sect('towns', '町丁目', '被害の多い町丁目<span class="tag fact">実績</span><span class="tag est">代表点</span>', topN[0] ? `1位 ${esc(townsById.get(topN[0].town)!.name)} ${topN[0].n}件` : '被害なし', `
+      <p class="note">巡回先の候補になる場所です。巡回先は、こうした過去の件数をもとに選んでいます。押すと、その町丁目の時間帯ごとの被害と最近の被害が出ます。</p>
       ${topN.length
         ? `<ul class="bars towns">${topN
             .map((t) => {
@@ -844,11 +887,9 @@ function renderHistory(): void {
             .join('')}</ul>`
         : '<p class="muted small">この条件の被害はありません。</p>'}
       ${explain(`地図の円は町丁目ごとの件数です。円の位置は町丁目の代表点で、被害の起きた地点そのものではありません。${noPoint ? `町丁目の代表点が無い ${noPoint}件は地図と町丁目の順位に入れていません（件数とグラフには入っています）。` : ''}元のデータのうち、始まりの日が ${history.start.slice(0, 4)}年より前の ${ex.outOfRange}件と、日付の無い ${ex.noDate}件は外しています。`)}
-      ${state.focusTown != null && topN.some((t) => t.town === state.focusTown) ? townDetail(state.focusTown) : ''}
-    </div>
+      ${state.focusTown != null && topN.some((t) => t.town === state.focusTown) ? townDetail(state.focusTown) : ''}`, true)}
     ${funnelHtml}
-    <div class="block">
-      <h3>月ごとの被害</h3>
+    ${sect('months', '月ごと', '月ごとの被害<span class="tag fact">実績</span>', peak && peak.n ? `いちばん多い ${peak.month.slice(0, 4)}年${Number(peak.month.slice(5))}月 ${peak.n}件` : '被害なし', `
       <div class="chart">${monthChart(months)}</div>
       <h3 class="sub">月ごとの雨の量（mm・${esc(station.name)}）<span class="tag fact">観測値</span></h3>
       <div class="chart">${monthChart(
@@ -856,24 +897,18 @@ function renderHistory(): void {
         'var(--rain)',
         `月ごとの降水量（${station.name}）`,
         90,
-      )}</div>
-    </div>
-    <div class="block">
-      <h3>被害の多かった日（上位${top.length}日）<span class="tag fact">実績</span><span class="tag fact">観測値</span></h3>
+      )}</div>`, true)}
+    ${sect('days', '多い日', `被害の多かった日（上位${top.length}日）<span class="tag fact">実績</span><span class="tag fact">観測値</span>`, top[0] ? `1位 ${dateOf(history.start, top[0].day).replaceAll('-', '/')} ${top[0].rows.length}件` : '被害なし', `
       <p class="note">日付を押すと、その日の被害の一覧が開きます。「地図で見る」で、その日の被害を地図に赤い点で出します。</p>
       ${top.length ? `<div class="days">${top.map((d) => dayItem(d.day, d.rows, station, !h.city)).join('')}</div>` : '<p class="muted small">この条件の被害はありません。</p>'}
-      ${explain(`天気は${esc(station.name)}の日ごとの観測値（気象庁）です。地図の点の位置は町丁目の代表点です。`)}
-    </div>
-    <div class="block">
-      <h3>雨の日と降らない日（1日あたりの被害）<span class="tag fact">実績</span></h3>
+      ${explain(`天気は${esc(station.name)}の日ごとの観測値（気象庁）です。地図の点の位置は町丁目の代表点です。`)}`, false)}
+    ${sect('rain', '雨の日', '雨の日と降らない日<span class="tag fact">実績</span>', `1日あたり 雨 ${perDay(rainRows, cmpDays.rain).toFixed(1)}件・降らない日 ${perDay(dryRows, cmpDays.dry).toFixed(1)}件`, `
       <ul class="bars">
         ${cmpBar('雨の日', rainRows, cmpDays.rain)}
         ${cmpBar('降らない日', dryRows, cmpDays.dry)}
       </ul>
-      ${explain(`天気より前の条件（地域・年・月・曜日・時間帯・罪種・最高気温・場所・施錠）をそのままにして、${esc(station.name)}の観測値で雨の日（1mm以上）と降らない日に分けた実際の件数です${cmpDays.missing ? `（観測値の欠けた ${cmpDays.missing}日は外しています）` : ''}。ほかの条件（曜日や季節）をそろえた比べ方ではありません。そろえた結果は、今日の提案の「参考：天気・月の満ち欠け・曜日」にあります。`)}
-    </div>
-    <div class="block">
-      <h3>掛け合わせで見る被害<span class="tag fact">実績</span>${usesWeather ? '<span class="tag fact">観測値</span>' : ''}</h3>
+      ${explain(`天気より前の条件（地域・年・月・曜日・時間帯・罪種・最高気温・場所・施錠）をそのままにして、${esc(station.name)}の観測値で雨の日（1mm以上）と降らない日に分けた実際の件数です${cmpDays.missing ? `（観測値の欠けた ${cmpDays.missing}日は外しています）` : ''}。ほかの条件（曜日や季節）をそろえた比べ方ではありません。そろえた結果は、今日の提案の「参考：天気・月の満ち欠け・曜日」にあります。`)}`, false)}
+    ${sect('cross', '掛け合わせ', `掛け合わせで見る被害<span class="tag fact">実績</span>${usesWeather ? '<span class="tag fact">観測値</span>' : ''}`, `${dimName(h.crossRow)} × ${dimName(h.crossCol)}`, `
       <div class="cross-picks">${dimOptions('cross-row', h.crossRow, '縦')}<button type="button" class="swap" id="cross-swap" aria-label="縦と横を入れ替える">⇄</button>${dimOptions('cross-col', h.crossCol, '横')}</div>
       <div class="segmented cross-mode" role="group" data-cross-mode>${(['count', 'perDay'] as const).map((m) => `<button type="button" data-v="${m}" aria-pressed="${h.crossMode === m}">${m === 'count' ? '件数' : '1日あたり'}</button>`).join('')}</div>
       <p class="legend-title">マスの色＝${h.crossMode === 'perDay' ? '1日あたりの被害の件数' : '被害の件数'}（濃いほど多い）</p>
@@ -887,8 +922,7 @@ function renderHistory(): void {
         uses('temp') ? `最高気温は、その日の${esc(station.name)}の観測値（気象庁）です。` : '',
         cross.excluded.unknownHour ? `発生時刻の分からない ${fmt.format(cross.excluded.unknownHour)}件は入れていません。` : '',
         cross.excluded.missingWeather ? `観測値の欠けた日の ${fmt.format(cross.excluded.missingWeather)}件は入れていません。` : '',
-      ].join(''))}
-    </div>
+      ].join(''))}`, false)}
     ${majorBlock(h.city)}`;
 
   const focus = top.find((d) => d.day === h.focusDay);
@@ -896,6 +930,7 @@ function renderHistory(): void {
     .filter((r) => r[1] >= 0)
     .map((r) => ({ t: r[1], d: dateOf(history.start, r[2]), b: r[3] < 0 ? -1 : Math.floor(r[3] / 6), type: typeKeys[r[4]] }));
   lastView = { risks: new Map(), order: [], incidents: focusIncidents, ids: [], mult: {}, base: {}, history: tc };
+  renderSectNav();
   setNight(h.f.block.length > 0 && h.f.block.every((b) => isNightBlock(b)));
   pushMap();
 }
