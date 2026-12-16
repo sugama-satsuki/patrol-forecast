@@ -569,7 +569,7 @@ function fitTowns(ids: number[]): void {
   if (!map || !ids.length) return;
   const pts = ids.map((id): LngLat => [townsById.get(id)!.lng, townsById.get(id)!.lat]);
   const compact = window.matchMedia('(max-width: 1023px)').matches;
-  map.fitBounds(boundsOf(pts), { padding: compact ? { top: 160, bottom: 110, left: 48, right: 48 } : { top: 120, bottom: 100, left: 380, right: 460 }, maxZoom: 15, pitch: 40, bearing: -15, duration: 600 });
+  map.fitBounds(boundsOf(pts), { padding: compact ? { top: 160, bottom: 110, left: 48, right: 48 } : { top: 140, bottom: 110, left: 420, right: 500 }, maxZoom: 15, pitch: 40, bearing: -15, duration: 600 });
 }
 
 // ---------- 結果 ----------
@@ -1061,11 +1061,13 @@ function renderHistory(): void {
   const place = h.city || '沖縄県全体';
   const period = h.f.year.length ? (h.f.year.length === 1 ? `${yFrom}年` : h.f.year.map((y) => `${y}`).join('・') + '年') : `${history.start.slice(0, 4)}〜${history.end.slice(0, 4)}年`;
   const sentence = describeFilters(h.f, ctx, place);
+  /** 年で絞ったときは文の中に年があるので、期間を重ねて書かない */
+  const withPeriod = (sep: string) => (h.f.year.length ? sentence : `${period}${sep}${sentence}`);
   lastHistSentence = `${period}・左の条件で絞った被害`;
 
   $('place').textContent = place;
   $('facts').innerHTML = `<div><dt>期間</dt><dd>${period}</dd></div><div><dt>被害</dt><dd>${fmt.format(rows.length)}件</dd></div><div><dt>町丁目</dt><dd>${tc.length}</dd></div>`;
-  $('results-for').textContent = `${period}・${sentence}`;
+  $('results-for').textContent = withPeriod('・');
   const rainRows = cmpRows.filter((r) => dayKind(station.precip[r[2]]) === 'rain').length;
   const dryRows = cmpRows.filter((r) => dayKind(station.precip[r[2]]) === 'dry').length;
   const perDay = (n: number, d: number) => (d ? n / d : 0);
@@ -1085,13 +1087,13 @@ function renderHistory(): void {
   const ex = history.excluded;
   $('results-body').innerHTML = `
     <div class="kpis">
-      ${kpi('この条件の被害', fmt.format(rows.length), '件', `${esc(period)}、${esc(sentence)}。1件＝被害に遭った1人です。`, 'main', TAG.fact)}
+      ${kpi('この条件の被害', fmt.format(rows.length), '件', `${esc(withPeriod('、'))}。1件＝被害に遭った1人です。`, 'main', TAG.fact)}
       ${perDayKpi}
       ${kpi('いちばん多い月', peak && peak.n ? `${Number(peak.month.slice(5))}月` : '-', peak && peak.n ? `${peak.month.slice(0, 4)}年` : '', peak && peak.n ? `${peak.n}件` : '被害なし', '', TAG.fact)}
     </div>
     ${sect('towns', '町丁目', '被害の多い町丁目<span class="tag fact">実績</span><span class="tag est">代表点</span>', topN[0] ? `1位 ${esc(townsById.get(topN[0].town)!.name)} ${topN[0].n}件` : '被害なし', `
       <p class="note">巡回先の候補になる場所です。巡回先は、こうした過去の件数をもとに選んでいます。押すと、その町丁目の時間帯ごとの被害と最近の被害が出ます。</p>
-      ${topN.length ? hlControl(hl, sentence) : ''}
+      ${topN.length ? hlControl(hl, withPeriod('・')) : ''}
       ${topN.length
         ? `<ul class="bars towns">${topN
             .map((t) => {
@@ -1475,7 +1477,7 @@ function pushMap(): void {
       (v.highlight ?? []).map((t) => ({
         type: 'Feature',
         geometry: { type: 'Point', coordinates: pt(t.town) },
-        properties: { id: t.town, rank: t.rank, tip: `${t.rank}位 ${townsById.get(t.town)!.name}：${t.n}件（実績・位置は町丁目の代表点）` },
+        properties: { id: t.town, rank: t.rank, r: 4 + 26 * Math.sqrt(t.n / maxH), tip: `${t.rank}位 ${townsById.get(t.town)!.name}：${t.n}件（実績・位置は町丁目の代表点）` },
       })),
     ),
     userSpots: fc(

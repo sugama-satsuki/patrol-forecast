@@ -108,6 +108,16 @@ export function addPatrolLayers(map: MachMap, opts: { dark: boolean; photo: bool
   for (const id of ['history', 'highlight', 'columns', 'route', 'user-spots', 'spot-hits', 'spots', 'incidents']) map.addSource(id, { type: 'geojson', data: EMPTY });
 
   map.addLayer({
+    id: 'highlight', type: 'circle', source: 'highlight',
+    paint: {
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, ['+', ['*', 0.45, ['get', 'r']], 5], 14, ['+', ['get', 'r'], 7]],
+      'circle-color': COLORS.highlight,
+      'circle-opacity': 0.95,
+      'circle-stroke-color': opts.dark ? '#0b1220' : '#ffffff',
+      'circle-stroke-width': 1,
+    },
+  });
+  map.addLayer({
     id: 'history', type: 'circle', source: 'history',
     paint: {
       'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, ['*', 0.45, ['get', 'r']], 14, ['get', 'r']],
@@ -118,10 +128,6 @@ export function addPatrolLayers(map: MachMap, opts: { dark: boolean; photo: bool
     },
   });
 
-  map.addLayer({
-    id: 'highlight', type: 'circle', source: 'highlight',
-    paint: { 'circle-radius': 20, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': COLORS.highlight, 'circle-stroke-width': 4 },
-  });
   map.addLayer({
     id: 'highlight-labels', type: 'symbol', source: 'highlight',
     layout: { 'text-field': ['concat', ['to-string', ['get', 'rank']], '位'], 'text-size': 13, 'text-offset': [0, -2.3], 'text-allow-overlap': true },
