@@ -30,6 +30,7 @@ import { hashOf, MODES, modeFromHash, tabOf, trialToggle, type Mode } from './vi
 import { dateOf, monthlyCounts, monthlyRain, topDays, townCounts, townProfile, crossTab, dayKind, DIMENSIONS, heatBin, heatBins, type CrossTable, type DimKey, type HistoryRow } from './history';
 import { activeFilterLabel, applyFilters, BLOCK_NAMES, describeFilters, emptyFilters, facetCounts, FILTER_DIMS, funnel, matchesDay, type FilterContext, type FilterKey, type Filters } from './filter';
 import { boundsOf, columnPolygon, isNightBlock, type LngLat } from './geo';
+import { findTown, parseSpots, planWithSpots, SPOT_ACTIONS, spotsFor, type SpotPlan, type UserSpot } from './spots';
 import { BLOCK_KEYS, DATA_KIND, filterChoices, filtersFromLabels, modelContextOf, parseBlock, parseCity, parseDate, parseOption, parseWeather, registerTools, type WebMcpTool } from './webmcp';
 import { addPatrolLayers, BASEMAPS, createMap, loadMachGl, pushPatrolData, styleUrl, type BasemapKind, type MachMap, type MapMouseEvent } from './map';
 
@@ -225,6 +226,7 @@ const cities = Object.entries(meta.cityTestCounts)
 const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
 
 // ---------- 状態 ----------
+const SPOTS_KEY = 'patrol:spots';
 const histYears = Array.from(
   { length: Number(history.end.slice(0, 4)) - Number(history.start.slice(0, 4)) + 1 },
   (_, i) => Number(history.start.slice(0, 4)) + i,
@@ -246,6 +248,8 @@ const state = {
   weather: 'dry' as (typeof WEATHERS)[number]['key'],
   tmax: 22,
   basemap: (localStorage.getItem('patrol:basemap') as BasemapKind | null) ?? 'plain',
+  spots: parseSpots(localStorage.getItem(SPOTS_KEY)),
+  spotAddOpen: false,
   hist: { city: '' as string, f: emptyFilters() as Filters, open: new Set<FilterKey>(['year', 'type', 'block', 'weather']), focusDay: null as number | null, crossRow: 'dow' as DimKey, crossCol: 'hour' as DimKey, crossMode: 'count' as 'count' | 'perDay' },
 };
 
@@ -395,7 +399,8 @@ function renderForm(): void {
     </div>
     <h3 class="lgroup">その日の天気</h3>
     <div class="field"><div class="field-label">天気</div>${seg('weather', WEATHERS.map((w) => ({ v: w.key, label: w.name })), state.weather)}</div>
-    <div class="field"><div class="field-label"><span>最高気温</span><output>${state.tmax}℃</output></div><input type="range" id="tmax" min="10" max="35" step="1" value="${state.tmax}"></div>`}`;
+    <div class="field"><div class="field-label"><span>最高気温</span><output>${state.tmax}℃</output></div><input type="range" id="tmax" min="10" max="35" step="1" value="${state.tmax}"></div>
+    ${spotForm()}`}`;
 }
 
 $('form').addEventListener('click', (e) => {
@@ -414,9 +419,16 @@ $('form').addEventListener('click', (e) => {
     render();
     return;
   }
+  const del = t.closest('button[data-spot-del]') as HTMLButtonElement | null;
+  if (del) { removeSpot(del.dataset.spotDel!); render(); return; }
+  if (t.closest('button[data-spot-add]')) { submitSpotForm(); return; }
   const btn = (e.target as HTMLElement).closest('button[data-v]') as HTMLButtonElement | null;
   const group = btn?.closest('[data-seg]') as HTMLElement | null;
   if (!btn || !group) return;
+  if (group.dataset.seg === 'sp-action') {
+    group.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+    return;
+  }
   const v = btn.dataset.v!;
   switch (group.dataset.seg) {
     case 'k': state.k = Number(v); state.trialPinned = false; break;
@@ -427,6 +439,7 @@ $('form').addEventListener('click', (e) => {
 });
 $('form').addEventListener('change', (e) => {
   const el = e.target as HTMLInputElement;
+  if (el.id.startsWith('sp-')) return;
   if (el.id === 'city') { state.city = el.value; state.trialPinned = false; state.focusTown = null; fitCity(); }
   if (el.id === 'hist-city') { state.hist.city = el.value; state.focusTown = null; render(); fitCity(); return; }
   if (el.id === 'plan-date' && el.value) state.planDate = el.value;
@@ -434,11 +447,23 @@ $('form').addEventListener('change', (e) => {
 });
 $('form').addEventListener('toggle', (e) => {
   const d = e.target as HTMLDetailsElement;
+  if (d.id === 'spot-add') { state.spotAddOpen = d.open; return; }
   const k = d.dataset?.fgroup as FilterKey | undefined;
   if (!k) return;
   if (d.open) state.hist.open.add(k);
   else state.hist.open.delete(k);
 }, true);
+function submitSpotForm(): void {
+  const name = ($('sp-name') as HTMLInputElement).value.trim();
+  const date = ($('sp-date') as HTMLInputElement).value;
+  const err = $('sp-error');
+  if (!name) { err.textContent = '名前を入れてください。'; ($('sp-name') as HTMLInputElement).focus(); return; }
+  if (!date) { err.textContent = '日付を選んでください。'; return; }
+  const blockV = ($('sp-block') as HTMLSelectElement).value;
+  const action = ($('form').querySelector('[data-seg="sp-action"] [aria-pressed="true"]') as HTMLElement | null)?.dataset.v === 'visit' ? 'visit' : 'avoid';
+  addSpot({ name, city: state.city, town: Number(($('sp-town') as HTMLSelectElement).value), date, block: blockV === '' ? null : Number(blockV), action });
+  render();
+}
 $('form').addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement;
   if (el.id === 'tmax') state.tmax = Number(el.value);
@@ -446,18 +471,80 @@ $('form').addEventListener('input', (e) => {
   render();
 });
 
+// ---------- 登録したスポット（イベントなどの予定） ----------
+function saveSpots(): void {
+  localStorage.setItem(SPOTS_KEY, JSON.stringify(state.spots));
+}
+const spotWhen = (sp: UserSpot) => `${dateLabel(sp.date)} ${sp.block === null ? '終日' : BLOCK_SHORT[sp.block]}`;
+const actionLabel = (a: UserSpot['action']) => SPOT_ACTIONS.find((x) => x.v === a)!.label;
+function addSpot(sp: Omit<UserSpot, 'id'>): UserSpot {
+  const spot = { ...sp, id: crypto.randomUUID() };
+  state.spots = [...state.spots, spot].sort((a, b) => a.date.localeCompare(b.date) || (a.block ?? -1) - (b.block ?? -1));
+  saveSpots();
+  return spot;
+}
+function removeSpot(id: string): boolean {
+  const n = state.spots.length;
+  state.spots = state.spots.filter((x) => x.id !== id);
+  saveSpots();
+  return state.spots.length < n;
+}
+
+/** 左の欄：この地域に登録したスポットの一覧と、登録の欄 */
+function spotForm(): string {
+  const mine = state.spots.filter((x) => x.city === state.city);
+  const cityTowns = towns.filter((t) => t.city === state.city).sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+  const list = mine.length
+    ? `<ul class="uspots">${mine.map((x) => {
+      const on = x.date === state.planDate && (x.block === null || x.block === state.block);
+      return `<li class="${x.action}${on ? ' on' : ''}"><span class="mk" aria-hidden="true">${x.action === 'avoid' ? '×' : '★'}</span><span class="nm"><b>${esc(x.name)}</b><span class="sub">${esc(townsById.get(x.town)?.name ?? '')}・${spotWhen(x)}・${actionLabel(x.action)}${on ? '・<em>この提案に反映</em>' : ''}</span></span><button type="button" class="del" data-spot-del="${esc(x.id)}" aria-label="${esc(x.name)}を削除">削除</button></li>`;
+    }).join('')}</ul>`
+    : '<p class="field-hint">まだ登録していません。</p>';
+  return `
+    <h3 class="lgroup">予定・スポット</h3>
+    <p class="field-hint">イベントなどの予定を登録すると、その日・時間帯の巡回先から外す（避ける）か、必ず入れます。予測ではなく、このブラウザの中にだけ保存します。</p>
+    ${list}
+    <details class="spot-add" id="spot-add" ${state.spotAddOpen ? 'open' : ''}>
+      <summary>スポットを登録する</summary>
+      <div class="field"><label class="field-label" for="sp-name">名前</label><input id="sp-name" type="text" maxlength="40" placeholder="例：夏祭り"></div>
+      <div class="field"><label class="field-label" for="sp-town">町丁目（${esc(state.city)}）</label><select id="sp-town">${cityTowns.map((t) => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></div>
+      <div class="field"><label class="field-label" for="sp-date">日付</label><input id="sp-date" type="date" value="${state.planDate}"></div>
+      <div class="field"><label class="field-label" for="sp-block">時間帯</label><select id="sp-block"><option value="">終日</option>${BLOCKS.map((b, i) => `<option value="${i}" ${i === state.block ? 'selected' : ''}>${b}</option>`).join('')}</select></div>
+      <div class="field"><div class="field-label">巡回での扱い</div>${seg('sp-action', SPOT_ACTIONS, 'avoid')}</div>
+      <p class="field-hint" id="sp-error" role="alert"></p>
+      <button type="button" class="primary" data-spot-add>登録する</button>
+    </details>`;
+}
+
+/** 右の欄：この日・時間帯に当てはまるスポットと、巡回先への反映 */
+function userSpotsResult(active: UserSpot[], sp: SpotPlan): string {
+  const avoided = new Map(sp.avoided.map((a) => [a.town, a.wouldPick]));
+  const rows = active.map((x) => {
+    const town = esc(townsById.get(x.town)?.name ?? '');
+    const effect = sp.conflicts.includes(x.town)
+      ? '同じ町丁目に「避ける」と「必ず回る」があるため、必ず回るを使いました'
+      : x.action === 'visit'
+        ? '巡回先に入れました（見込みで選んだ場所ではありません）'
+        : avoided.get(x.town) ? '巡回先から外し、次に見込みの高い町丁目で埋めました' : 'もともと巡回先に入っていません';
+    return `<li class="${x.action}"><span class="mk" aria-hidden="true">${x.action === 'avoid' ? '×' : '★'}</span><span class="nm"><b>${esc(x.name)}</b><span class="sub">${town}・${spotWhen(x)}・${actionLabel(x.action)}</span><span class="eff">${effect}</span></span></li>`;
+  }).join('');
+  return `<ul class="uspots result">${rows}</ul>
+    ${sp.overflow ? `<p class="note">必ず回る町丁目が ${sp.forced.length}か所あり、選んだか所数より多いため、その町丁目だけを回ります。</p>` : ''}
+    <p class="note">登録した予定は、予測でも実績でもありません。見込み件数は、ここにある予定を考えに入れていません。</p>`;
+}
+
 // ---------- 結果 ----------
 function kpi(label: string, value: string, unit: string, sub: string, cls: string, tag: string): string {
   return `<div class="kpi ${cls}"><div class="kpi-label">${label}${tag}</div><div class="kpi-value">${value}<small>${unit}</small></div><div class="kpi-sub">${sub}</div></div>`;
 }
 const TAG = { fact: '<span class="tag fact">実績</span>', calc: '<span class="tag calc">実データで検証</span>', est: '<span class="tag est">推定</span>', pred: '<span class="tag est">予測</span>' };
 
-function routeList(order: number[], risks: Map<number, number>, base: Base, mult: Multipliers, hitTowns: Set<number> | null): string {
+function routeList(order: number[], risks: Map<number, number>, base: Base, mult: Multipliers, hitTowns: Set<number> | null, forced: Set<number> = new Set()): string {
   if (order.length === 0) return '<p class="muted small">この時間帯に見込みのある町丁目がありません。</p>';
   return `<div class="spots-head"><span>順番・町丁目・主な罪種</span><span>見込み${TAG.pred}</span></div><ol class="spots">${order
     .map((id, i) => {
       const t = townsById.get(id)!;
-      const hit = hitTowns?.has(id) ? '<span class="hit">被害あり</span>' : '';
+      const hit = hitTowns?.has(id) ? '<span class="hit">被害あり</span>' : forced.has(id) ? '<span class="ubadge">登録で必ず回る</span>' : '';
       return `<li><button type="button" data-town="${id}" aria-pressed="${state.focusTown === id}"><span class="no">${i + 1}</span><span class="nm"><b>${esc(t.name)}</b>${hit}<span class="sub">${mainType(base, id, mult, state.block)}</span></span><span class="ex">${formatExpected(risks.get(id)!)}</span></button></li>`;
     })
     .join('')}</ol>`;
@@ -507,7 +594,7 @@ function townDetail(id: number): string {
   </div>`;
 }
 
-interface MapView { risks: Map<number, number>; order: number[]; incidents: Incident[]; ids: number[]; mult: Multipliers; base: Base; history?: Array<{ town: number; n: number }> }
+interface MapView { risks: Map<number, number>; order: number[]; incidents: Incident[]; ids: number[]; mult: Multipliers; base: Base; history?: Array<{ town: number; n: number }>; spots?: UserSpot[]; spotPlan?: SpotPlan }
 let lastView: MapView | null = null;
 /** 過去データで試す月の、被害のあった日・時間帯ごとの成績 */
 let lastSlots: SlotEval[] = [];
@@ -636,8 +723,11 @@ function render(): void {
     const w = WEATHERS.find((x) => x.key === state.weather)!;
     const mult = contextMultipliers(coefsAll, dayFeatures(state.planDate, { precip: w.precip, tmax: state.tmax }));
     const risks = blockRisks(baseAll, mult, state.block, ids);
-    const order = orderRoute(pickTopK(risks, state.k), risks, townsById);
-    view = { risks, order, incidents: [], ids, mult, base: baseAll };
+    const active = spotsFor(state.spots, state.city, state.planDate, state.block);
+    const sp = planWithSpots(risks, state.k, active);
+    const order = orderRoute(sp.picked, risks, townsById);
+    view = { risks, order, incidents: [], ids, mult, base: baseAll, spots: active, spotPlan: sp };
+    const forced = new Set(sp.forced);
     const all = [...risks.values()].reduce((a, b) => a + b, 0);
     const covered = order.reduce((a, id) => a + risks.get(id)!, 0);
     $('results-for').textContent = `${state.city}・${dateLabel(state.planDate)} ${BLOCK_SHORT[state.block]}・${w.name}・${state.tmax}℃`;
@@ -648,8 +738,9 @@ function render(): void {
         ${kpi('月の明るさ', String(Math.round(moonIllumination(state.planDate) * 100)), '%', '日付から計算', '', '')}
       </div>
       ${sect('route', '巡回の順番', '巡回の順番', `${order.length}か所・1番目は ${order.length ? esc(townsById.get(order[0]!)!.name) : '-'}`, `
-        <p class="note">見込みの高い町丁目から始め、近い順につないでいます。押すと、その町丁目の過去の被害（なぜ選ばれたか）が下に出ます。</p>
-        ${routeList(order, risks, baseAll, mult, null)}`, true)}
+        <p class="note">${forced.size ? '登録で必ず回る町丁目を入れ、残りを見込みの高い順に選んでいます。' : ''}見込みの高い町丁目から始め、近い順につないでいます。押すと、その町丁目の過去の被害（なぜ選ばれたか）が下に出ます。</p>
+        ${routeList(order, risks, baseAll, mult, null, forced)}`, true)}
+      ${active.length ? sect('uspots', '登録した予定', '登録した予定 <span class="tag user">登録</span>', `この日・時間帯に ${active.length}件`, userSpotsResult(active, sp), true) : ''}
       ${focusIn(order)}`;
   }
   $('results-body').innerHTML = html;
@@ -1265,6 +1356,13 @@ function pushMap(): void {
     spotHits: fc(
       v.order.filter((id) => hits.has(id)).map((id) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pt(id) }, properties: { id } })),
     ),
+    userSpots: fc(
+      (v.spots ?? []).filter((s) => townsById.has(s.town)).map((s) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: pt(s.town) },
+        properties: { id: s.town, action: (v.spotPlan?.conflicts.includes(s.town) ? 'visit' : s.action), tip: `${s.name}（登録した予定・${s.action === 'visit' ? '必ず回る' : '避ける'}）：${townsById.get(s.town)!.name}` },
+      })),
+    ),
     incidents: fc(
       v.incidents.map((x) => ({
         type: 'Feature',
@@ -1392,9 +1490,10 @@ const toolPlan: WebMcpTool = {
         expected_incidents_at_spots: round(covered),
         expected_incidents_in_city: round(all),
         share_percent: all ? Math.round((covered / all) * 100) : 0,
-        route: v.order.map((id, i) => spotOf(id, i, v.risks, v.base, v.mult)),
-        how_chosen: '見込みの高い町丁目から始め、近い順につないでいます。',
+        route: v.order.map((id, i) => ({ ...spotOf(id, i, v.risks, v.base, v.mult), chosen_by: v.spotPlan?.forced.includes(id) ? '登録（必ず回る）' : '予測（見込みの上位）' })),
+        how_chosen: '見込みの高い町丁目から始め、近い順につないでいます。登録で必ず回る町丁目は、見込みに関係なく入れています。',
       },
+      user_spots: spotsReport(v.spots ?? [], v.spotPlan),
       calculated: {
         data_kind: DATA_KIND.calculated,
         straight_distance_km: round(totalDistanceKm(v.order, townsById), 1),
@@ -1549,7 +1648,81 @@ const toolMajor: WebMcpTool = {
   },
 };
 
-const PATROL_TOOLS = [toolOptions, toolPlan, toolTrial, toolHistory, toolMajor];
+function spotJson(x: UserSpot) {
+  return { id: x.id, name: x.name, city: x.city, town: townsById.get(x.town)?.name ?? '', date: x.date, time_block: x.block === null ? '終日' : BLOCKS[x.block], action: x.action === 'visit' ? '必ず回る' : '避ける' };
+}
+function spotsReport(active: UserSpot[], sp: SpotPlan | undefined) {
+  const avoided = new Map((sp?.avoided ?? []).map((a) => [a.town, a.wouldPick]));
+  return {
+    data_kind: DATA_KIND.user,
+    applied: active.map((x) => ({
+      ...spotJson(x),
+      effect: sp?.conflicts.includes(x.town) ? '避けると必ず回るの両方があり、必ず回るを使った'
+        : x.action === 'visit' ? '巡回先に入れた'
+          : avoided.get(x.town) ? '巡回先から外し、次に見込みの高い町丁目で埋めた' : 'もともと巡回先に入っていない',
+    })),
+    note: '見込み件数は、登録した予定を考えに入れていません。',
+  };
+}
+const ACTION_NAMES: Record<string, UserSpot['action']> = { 避ける: 'avoid', avoid: 'avoid', 必ず回る: 'visit', visit: 'visit' };
+
+const toolAddSpot: WebMcpTool = {
+  name: 'add_spot',
+  description: 'イベントなどの予定（スポット）を登録します。巡回の提案で、その日・時間帯に、その町丁目を「避ける」（混雑するため巡回先から外す）か「必ず回る」（巡回先に必ず入れる）に使います。登録はこのブラウザの中にだけ保存します。登録したあと make_patrol_plan を同じ地域・日付・時間帯で呼ぶと、反映した巡回先が出ます。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: '予定の名前（例：夏祭り）' },
+      city: { type: 'string', description: '地域（例：那覇市）。get_patrol_options の plan.cities から選ぶ' },
+      town: { type: 'string', description: '町丁目の名前（例：牧志１丁目）。当てはまる町丁目がいくつもあれば、候補を返して断る' },
+      date: { type: 'string', description: '日付（YYYY-MM-DD）' },
+      time_block: { type: 'string', enum: ['終日', ...BLOCK_KEYS], description: '時間帯。省くと終日' },
+      action: { type: 'string', enum: ['避ける', '必ず回る'], description: '巡回での扱い' },
+    },
+    required: ['name', 'town', 'date', 'action'],
+  },
+  execute: async (input) => {
+    const name = String(input.name ?? '').trim();
+    if (!name) throw new Error('予定の名前を指定してください。');
+    const city = parseCity(input.city, cityNames(), state.city);
+    const town = findTown(String(input.town ?? ''), towns, city);
+    const date = parseDate(input.date);
+    const block = input.time_block == null || input.time_block === '' || input.time_block === '終日' ? null : parseBlock(input.time_block);
+    const action = ACTION_NAMES[String(input.action ?? '')];
+    if (!action) throw new Error('巡回での扱いは「避ける」か「必ず回る」を選んでください。');
+    const spot = addSpot({ name: name.slice(0, 40), city, town: town.id, date, block, action });
+    if (state.mode !== 'plan') setMode('plan');
+    if (state.city !== city) { state.city = city; fitCity(); }
+    render();
+    return { data_kind: DATA_KIND.user, added: spotJson(spot), next: 'make_patrol_plan を同じ地域・日付・時間帯で呼ぶと、反映した巡回先が出ます。' };
+  },
+};
+
+const toolListSpots: WebMcpTool = {
+  name: 'list_spots',
+  description: '登録したスポット（イベントなどの予定）の一覧を返します。',
+  inputSchema: { type: 'object', properties: { city: { type: 'string', description: '地域で絞る。省くとすべて' } } },
+  annotations: { readOnlyHint: true },
+  execute: async (input) => {
+    const city = input.city == null || input.city === '' ? null : parseCity(input.city, cityNames());
+    return { data_kind: DATA_KIND.user, spots: state.spots.filter((x) => !city || x.city === city).map(spotJson) };
+  },
+};
+
+const toolRemoveSpot: WebMcpTool = {
+  name: 'remove_spot',
+  description: '登録したスポットを、list_spots の id で削除します。',
+  inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'スポットの id' } }, required: ['id'] },
+  execute: async (input) => {
+    const id = String(input.id ?? '');
+    const hit = state.spots.find((x) => x.id === id);
+    if (!hit || !removeSpot(id)) throw new Error('その id のスポットはありません。list_spots で確かめてください。');
+    render();
+    return { removed: spotJson(hit) };
+  },
+};
+
+const PATROL_TOOLS = [toolOptions, toolPlan, toolTrial, toolHistory, toolMajor, toolAddSpot, toolListSpots, toolRemoveSpot];
 
 // ---------- はじめ ----------
 renderViews();

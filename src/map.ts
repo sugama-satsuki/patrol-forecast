@@ -85,6 +85,8 @@ export const COLORS = {
   accent: '#2f6fed',
   incident: '#e5484d',
   ramp: ['#cce3fd', '#6aabf1', '#2370cd', '#0e3d7e'],
+  visit: '#1f9d63',
+  avoid: '#6b7280',
 };
 
 const EMPTY = { type: 'FeatureCollection', features: [] };
@@ -102,7 +104,7 @@ export function addPatrolLayers(map: MachMap, opts: { dark: boolean; photo: bool
       firstSymbol,
     );
   }
-  for (const id of ['history', 'columns', 'route', 'spot-hits', 'spots', 'incidents']) map.addSource(id, { type: 'geojson', data: EMPTY });
+  for (const id of ['history', 'columns', 'route', 'user-spots', 'spot-hits', 'spots', 'incidents']) map.addSource(id, { type: 'geojson', data: EMPTY });
 
   map.addLayer({
     id: 'history', type: 'circle', source: 'history',
@@ -134,6 +136,21 @@ export function addPatrolLayers(map: MachMap, opts: { dark: boolean; photo: bool
     paint: { 'circle-radius': 7, 'circle-color': COLORS.incident, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 },
   });
   map.addLayer({
+    id: 'user-spots', type: 'circle', source: 'user-spots',
+    paint: {
+      'circle-radius': ['match', ['get', 'action'], 'visit', 18, 12],
+      'circle-color': ['match', ['get', 'action'], 'visit', COLORS.visit, COLORS.avoid],
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': 2,
+    },
+  });
+  map.addLayer({
+    id: 'user-spot-labels', type: 'symbol', source: 'user-spots',
+    filter: ['==', ['get', 'action'], 'avoid'],
+    layout: { 'text-field': '×', 'text-size': 16, 'text-allow-overlap': true },
+    paint: { 'text-color': '#ffffff' },
+  });
+  map.addLayer({
     id: 'spot-hits', type: 'circle', source: 'spot-hits',
     paint: { 'circle-radius': 17, 'circle-color': COLORS.incident, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1 },
   });
@@ -156,6 +173,8 @@ export interface PatrolData {
   /** 被害のあった巡回先。番号の丸の下に赤い輪として出す */
   spotHits: unknown;
   incidents: unknown;
+  /** 利用者が登録したスポット（避ける・必ず回る） */
+  userSpots: unknown;
 }
 
 export function pushPatrolData(map: MachMap, data: PatrolData): void {
@@ -165,4 +184,5 @@ export function pushPatrolData(map: MachMap, data: PatrolData): void {
   map.getSource('spots')?.setData(data.spots);
   map.getSource('spot-hits')?.setData(data.spotHits);
   map.getSource('incidents')?.setData(data.incidents);
+  map.getSource('user-spots')?.setData(data.userSpots);
 }
