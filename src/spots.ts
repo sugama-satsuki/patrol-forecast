@@ -62,13 +62,15 @@ export function planWithSpots(risks: Map<number, number>, k: number, spots: User
 
 const toFullDigits = (s: string) => s.replace(/[0-9]/g, (d) => String.fromCharCode(d.charCodeAt(0) + 0xfee0));
 
-/** 地域の中で町丁目を名前から探す。半角の数字・「字」の省略を許す */
+const norm = (s: string) => toFullDigits(s.replace(/[\s\u3000]/g, ''));
+
+/** 地域の中で町丁目を名前から探す。半角の数字・空白・「字」の省略を許す */
 export function findTown(query: string, towns: Town[], city: string): Town {
-  const q = toFullDigits(query.trim());
+  const q = norm(query);
   const inCity = towns.filter((t) => t.city === city);
-  const exact = inCity.find((t) => t.name === q || t.name === `字${q}`);
+  const exact = inCity.find((t) => norm(t.name) === q || norm(t.name) === `字${q}`);
   if (exact) return exact;
-  const hits = q ? inCity.filter((t) => t.name.includes(q)) : [];
+  const hits = q ? inCity.filter((t) => norm(t.name).includes(q)) : [];
   if (hits.length === 1) return hits[0]!;
   if (hits.length > 1) {
     throw new Error(`「${query}」に当てはまる町丁目がいくつもあります：${hits.slice(0, 15).map((t) => t.name).join('、')}${hits.length > 15 ? ' ほか' : ''}`);

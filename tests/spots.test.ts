@@ -71,7 +71,12 @@ describe('町丁目の名前を探す', () => {
     { id: 2, city: '那覇市', name: '牧志２丁目', lng: 0, lat: 0 },
     { id: 3, city: '那覇市', name: '字国場', lng: 0, lat: 0 },
     { id: 4, city: '沖縄市', name: '字国場', lng: 0, lat: 0 },
+    { id: 5, city: '那覇市', name: '首里\u3000儀保町１丁目', lng: 0, lat: 0 },
   ];
+  test('名前の中の空白は、あってもなくても見つける', () => {
+    expect(findTown('首里儀保町1丁目', towns, '那覇市').id).toBe(5);
+    expect(findTown('首里 儀保町１丁目', towns, '那覇市').id).toBe(5);
+  });
   test('半角の数字でも見つける', () => {
     expect(findTown('牧志1丁目', towns, '那覇市').id).toBe(1);
   });
@@ -82,7 +87,7 @@ describe('町丁目の名前を探す', () => {
     expect(() => findTown('牧志', towns, '那覇市')).toThrow(/牧志１丁目、牧志２丁目/);
   });
   test('見つからないときは断る', () => {
-    expect(() => findTown('首里', towns, '那覇市')).toThrow(/見つかりません/);
+    expect(() => findTown('泊', towns, '那覇市')).toThrow(/見つかりません/);
   });
 });
 
