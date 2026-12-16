@@ -111,3 +111,78 @@ export function searchBook(book: StatsText, query: string, limit: number): {
   }
   return { total: found.length, hits: found.slice(0, limit) };
 }
+
+export interface TheftMethod { key: string; label: string; group: string; subtotal: boolean }
+export interface TheftMethods {
+  year: number;
+  measure: string;
+  source: StatsSource;
+  methods: TheftMethod[];
+  /** null は、その警察署の表にその手口の列が無いもの（0 ではない） */
+  stations: Array<{ station: string; total: Array<number | null>; koban: Array<{ name: string; counts: Array<number | null> }> }>;
+}
+
+/** 手口の名前（組の名前を前に付ける。例：非侵入盗のひったくり） */
+export const methodName = (m: TheftMethod) => `${m.group}の${m.label}`;
+
+/** 手口を、名前・英字のキー・「組の名前＋手口」・組の名前（総数）で探す。「自転車盗」のように分かれた手口はまとめて返す */
+export function findMethods(data: TheftMethods, q: unknown): TheftMethod[] {
+  const s = String(q ?? '').trim();
+  const ms = data.methods;
+  const one = ms.find((m) => m.key === s || methodName(m) === s || `${m.group}${m.label}` === s || (m.subtotal && m.group === s));
+  if (one) return [one];
+  const same = ms.filter((m) => m.label === s);
+  if (same.length === 1) return same;
+  if (same.length > 1) throw new Error(`「${s}」はいくつもの組にあります。次から選んでください：${list(same.map(methodName))}`);
+  const split = ms.filter((m) => m.label.startsWith(`${s}（`));
+  if (split.length) return split;
+  throw new Error(`窃盗の手口は次から選んでください：${list(ms.map(methodName))}`);
+}
+
+/** 手口の件数を足す。どれかが表に無ければ null */
+const sumOf = (counts: Array<number | null>, idx: number[]): number | null => {
+  let n = 0;
+  for (const i of idx) {
+    const v = counts[i];
+    if (v === null || v === undefined) return null;
+    n += v;
+  }
+  return n;
+};
+const indexes = (data: TheftMethods, ms: TheftMethod[]) => ms.map((m) => data.methods.indexOf(m));
+
+/** 警察署の交番・駐在所を、手口の件数の多い順に並べる（件数の分からない交番は後ろ） */
+export function theftByKoban(data: TheftMethods, station: string, ms: TheftMethod[]): { station: string; total: number | null; koban: Array<{ name: string; n: number | null }> } {
+  const s = station.trim().replace(/(警察署|署)$/, '');
+  const st = data.stations.find((x) => x.station === `${s}警察署`);
+  if (!st) throw new Error(`警察署は次から選んでください：${list(data.stations.map((x) => x.station))}`);
+  const idx = indexes(data, ms);
+  return {
+    station: st.station,
+    total: sumOf(st.total, idx),
+    koban: st.koban.map((k) => ({ name: k.name, n: sumOf(k.counts, idx) })).sort((a, b) => (b.n ?? -1) - (a.n ?? -1)),
+  };
+}
+
+/** 県内の交番・駐在所を、手口の件数の多い順に並べる（不明・0件・件数の分からない交番は外す） */
+export function topKoban(data: TheftMethods, ms: TheftMethod[], limit: number): Array<{ station: string; name: string; n: number }> {
+  const idx = indexes(data, ms);
+  const rows: Array<{ station: string; name: string; n: number }> = [];
+  for (const st of data.stations) {
+    for (const k of st.koban) {
+      const n = sumOf(k.counts, idx);
+      if (k.name !== UNKNOWN && n !== null && n > 0) rows.push({ station: st.station, name: k.name, n });
+    }
+  }
+  return rows.sort((a, b) => b.n - a.n).slice(0, limit);
+}
+
+/** 交番・駐在所の名前から、すべての手口の件数を返す（同じ名前がほかの署にもあれば、すべて返す） */
+export function kobanMethods(data: TheftMethods, name: string): Array<{ station: string; name: string; counts: Record<string, number | null> }> {
+  const q = name.trim().replace(/(交番|駐在所)$/, '');
+  return data.stations.flatMap((st) =>
+    st.koban
+      .filter((k) => k.name === q)
+      .map((k) => ({ station: st.station, name: k.name, counts: Object.fromEntries(data.methods.map((m, i) => [methodName(m), k.counts[i] ?? null])) })),
+  );
+}

@@ -25,7 +25,7 @@ import { breakdownOf, expectedByType } from './breakdown';
 import { fetchAllEntities, getToken, incidentsToHistory, INCIDENT_ATTRS, testMonthIncidents, WEATHER_ATTRS, weatherToSeries, type HistoryData } from './geonicdb';
 import { firstSlot, hitSpotIds } from './trial';
 import { majorOf, majorRanking, majorTotals, type MajorCrimes } from './major';
-import { cityStats, findStatType, kobanStats, rankCities, searchBook, type KobanCounts, type PenalByCity, type StatsText } from './stats';
+import { cityStats, findMethods, findStatType, kobanMethods, methodName, theftByKoban, topKoban, kobanStats, rankCities, searchBook, type KobanCounts, type PenalByCity, type StatsText, type TheftMethods } from './stats';
 import { activeSection, isOpen, sectionHtml } from './sections';
 import { hashOf, MODES, modeFromHash, tabOf, trialToggle, type Mode } from './view';
 import { dateOf, highlightTowns, monthlyCounts, monthlyRain, topDays, townCounts, townProfile, crossTab, dayKind, DIMENSIONS, heatBin, heatBins, type CrossTable, type DimKey, type HistoryRow } from './history';
@@ -222,6 +222,7 @@ function lazyData<T>(file: string) {
 }
 const penalData = lazyData<PenalByCity>('penal_by_city.json');
 const kobanData = lazyData<KobanCounts>('koban_counts.json');
+const theftData = lazyData<TheftMethods>('theft_methods_koban.json');
 const bookData = lazyData<StatsText>('stats_text.json');
 let majorData: MajorCrimes | null = null;
 let majorState: 'idle' | 'loading' | 'error' = 'idle';
@@ -948,9 +949,16 @@ function statsBlock(city: string): string {
   const leafs = (g: string | null) => penal.types.map((t, i) => ({ t, i })).filter(({ t }) => !t.subtotal && t.group === g);
   const detail = groups.map(({ t }) => `<h4 class="sub">${esc(t.group ?? '')}</h4>${bars(counts, leafs(t.group))}`).join('');
   const lead = `${esc(city || '沖縄県全体')} ${fmt.format(counts[0] ?? 0)}件`;
-  const kt = findStatType(koban, h.kobanType);
-  const ks = kobanStats(koban, h.station, kt.key);
+  const theft = theftData.get();
+  const method = h.kobanType.startsWith('m:') && theft ? theft.methods.find((m) => m.key === h.kobanType.slice(2)) : undefined;
+  const kt = findStatType(koban, method ? 'total' : h.kobanType.replace(/^m:.*/, 'total'));
+  const ks: { station: string; total: number | null; koban: Array<{ name: string; n: number | null }> } = method && theft ? theftByKoban(theft, h.station, [method]) : kobanStats(koban, h.station, kt.key);
+  const kLabel = method ? `窃盗（${methodName(method)}）` : kt.label;
   const kmax = Math.max(ks.koban[0]?.n ?? 1, 1);
+  const methodOptions = theft
+    ? [...new Set(theft.methods.map((m) => m.group))].map((g) => `<optgroup label="窃盗の手口：${esc(g)}">${theft.methods.filter((m) => m.group === g).map((m) => `<option value="m:${m.key}" ${method === m ? 'selected' : ''}>${esc(methodName(m))}</option>`).join('')}</optgroup>`).join('')
+    : '';
+  const kn = (n: number | null) => (n === null ? '表に無い' : `${fmt.format(n)}件`);
   const book = h.bookQ ? bookData.get() : null;
   let found = '';
   if (h.bookQ) {
@@ -970,14 +978,15 @@ function statsBlock(city: string): string {
     <h3 class="sub">交番・駐在所ごと</h3>
     <div class="stats-pick">
       <label><span>警察署</span><select id="stats-station">${koban.stations.map((x) => `<option ${x.station === ks.station ? 'selected' : ''}>${esc(x.station)}</option>`).join('')}</select></label>
-      <label><span>罪種</span><select id="stats-ktype">${koban.types.filter((t) => t.subtotal).map((t) => `<option value="${t.key}" ${t.key === kt.key ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select></label>
+      <label><span>罪種</span><select id="stats-ktype"><optgroup label="罪種">${koban.types.filter((t) => t.subtotal).map((t) => `<option value="${t.key}" ${!method && t.key === kt.key ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</optgroup>${methodOptions}</select></label>
     </div>
-    <p class="small muted">${esc(ks.station)}の${esc(kt.label)}：${fmt.format(ks.total)}件</p>
-    <ul class="bars">${ks.koban.map((k) => `<li><span>${esc(k.name)}</span><span class="bar"><span style="width:${(k.n / kmax) * 100}%"></span></span><span class="n">${fmt.format(k.n)}件</span></li>`).join('')}</ul>
+    <p class="small muted">${esc(ks.station)}の${esc(kLabel)}：${kn(ks.total)}</p>
+    ${ks.total === null ? `<p class="small muted">${esc(ks.station)}の表には、この手口の列がありません（0件という意味ではありません）。</p>` : ''}
+    <ul class="bars">${ks.koban.map((k) => `<li><span>${esc(k.name)}</span><span class="bar"><span style="width:${((k.n ?? 0) / kmax) * 100}%"></span></span><span class="n">${kn(k.n)}</span></li>`).join('')}</ul>
     <h3 class="sub">統計書の本文を探す</h3>
     <div class="book-search"><input id="book-q" type="search" aria-label="統計書の本文から探す言葉" value="${esc(h.bookQ)}" placeholder="例：ひったくり"><button type="button" data-book-search>探す</button></div>
     ${found}
-    ${explain(`出どころは<a href="${esc(penal.source.url)}" target="_blank" rel="noopener noreferrer">沖縄県警察「令和６年犯罪統計書」</a>の「刑法犯 罪種別 市町村別 認知件数」（${esc(penal.source.pages)}ページ）と「刑法犯 罪種別 交番・駐在所別 認知件数（警察署別）」（${esc(koban.source.pages)}ページ）です。PDF の表から読み取り、市町村・交番ごとの件数を足した数が表の合計と罪種ごとに合うこと、小計が内訳の合計と合うことを確かめています。空欄は 0件です。交番・駐在所の「不明」は、ほかの署の管内で起きたものや、起きた場所が分からないものです。交番・駐在所の位置は統計書に無いため、地図には出していません。本文の検索は PDF の文字をそのまま探すもので、表の数字は列がずれて見えることがあります。数字は元の PDF で確かめてください。`)}`, false);
+    ${explain(`出どころは<a href="${esc(penal.source.url)}" target="_blank" rel="noopener noreferrer">沖縄県警察「令和６年犯罪統計書」</a>の「刑法犯 罪種別 市町村別 認知件数」（${esc(penal.source.pages)}ページ）と「刑法犯 罪種別 交番・駐在所別 認知件数（警察署別）」（${esc(koban.source.pages)}ページ）、「窃盗 手口別 交番・駐在所別 認知件数（警察署別）」（214〜233ページ）です。PDF の表から読み取り、市町村・交番ごとの件数を足した数が表の合計と罪種ごとに合うこと、小計が内訳の合計と合うことを確かめています。空欄は 0件です。交番・駐在所の「不明」は、ほかの署の管内で起きたものや、起きた場所が分からないものです。窃盗の手口で「表に無い」と出るのは、その警察署の表にその手口の列が無いもので、0件ではありません（名護警察署の買物盗、ほかの警察署の途中ねらい）。交番・駐在所の位置は統計書に無いため、地図には出していません。本文の検索は PDF の文字をそのまま探すもので、表の数字は列がずれて見えることがあります。数字は元の PDF で確かめてください。`)}`, false);
 }
 
 function majorBlock(city: string): string {
@@ -1971,7 +1980,54 @@ const toolSearchBook: WebMcpTool = {
   },
 };
 
-const PATROL_TOOLS = [toolOptions, toolPlan, toolTrial, toolHistory, toolHighlight, toolMajor, toolCrimeStats, toolKobanStats, toolSearchBook, toolAddSpot, toolListSpots, toolRemoveSpot];
+const toolTheftMethods: WebMcpTool = {
+  name: 'get_theft_methods',
+  description: '沖縄県警察の犯罪統計書（2024年）から、窃盗の手口別（空き巣・自転車盗・車上ねらい・ひったくり・万引きなど 49 の手口）・交番・駐在所別の年間の認知件数（実績）を返します。手口だけを指定すると、その手口の多い交番・駐在所を県内で並べます。警察署も指定すると、その署の交番・駐在所を並べます。交番・駐在所の名前を指定すると、そこのすべての手口の件数を返します。件数が null のものは、その警察署の表にその手口の列が無いもので、0件ではありません。交番・駐在所の位置は返しません。画面は切り替えません。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      method: { type: 'string', description: '手口（例：ひったくり、自転車盗、空き巣、非侵入盗の総数）。「自転車盗」のように施錠あり・なしに分かれた手口は足して返す' },
+      station: { type: 'string', description: '警察署（例：那覇警察署、沖縄）' },
+      koban: { type: 'string', description: '交番・駐在所の名前（例：県庁前、泡瀬）' },
+      limit: { type: 'integer', minimum: 1, maximum: 30, description: '県内で並べるときの数（省くと10）' },
+    },
+  },
+  annotations: { readOnlyHint: true },
+  execute: async (input) => {
+    const d = await theftData.load();
+    const base = { data_kind: DATA_KIND.actual, year: d.year, measure: d.measure };
+    const notes = ['null は、その警察署の表にその手口の列が無いもので、0件ではありません。', '「不明」は、ほかの署の管内で起きたものや、起きた場所が分からないものです。'];
+    if (input.koban != null && input.koban !== '') {
+      const hits = kobanMethods(d, String(input.koban));
+      if (!hits.length) throw new Error('その名前の交番・駐在所はありません。get_koban_stats で警察署ごとの交番・駐在所の名前を確かめてください。');
+      return { actual: { ...base, koban: hits }, source: statsSource(d.source), notes };
+    }
+    if (input.method == null || input.method === '') throw new Error('method（手口）か koban（交番・駐在所の名前）を指定してください。');
+    const ms = findMethods(d, input.method);
+    const method = ms.map(methodName).join('＋');
+    if (input.station != null && input.station !== '') {
+      const r = theftByKoban(d, String(input.station), ms);
+      return { actual: { ...base, method, station: r.station, incidents: r.total, koban: r.koban.map((k) => ({ name: k.name, incidents: k.n })) }, source: statsSource(d.source), notes };
+    }
+    const limit = Math.min(30, Math.max(1, Number(input.limit) || 10));
+    const sumSt = (st: TheftMethods['stations'][number]) => {
+      const vs = ms.map((m) => st.total[d.methods.indexOf(m)] ?? null);
+      return vs.some((v) => v === null) ? null : vs.reduce<number>((a, v) => a + (v ?? 0), 0);
+    };
+    return {
+      actual: {
+        ...base,
+        method,
+        top_koban: topKoban(d, ms, limit).map((k) => ({ station: k.station, koban: k.name, incidents: k.n })),
+        stations: d.stations.map((st) => ({ station: st.station, incidents: sumSt(st) })),
+      },
+      source: statsSource(d.source),
+      notes,
+    };
+  },
+};
+
+const PATROL_TOOLS = [toolOptions, toolPlan, toolTrial, toolHistory, toolHighlight, toolMajor, toolCrimeStats, toolKobanStats, toolTheftMethods, toolSearchBook, toolAddSpot, toolListSpots, toolRemoveSpot];
 
 // ---------- はじめ ----------
 renderViews();
