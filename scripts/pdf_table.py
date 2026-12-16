@@ -134,7 +134,8 @@ def assign_columns(words, anchors, tol, where=''):
     どの列にも近くない数字や、同じ列に 2 つ入る数字があれば ValueError を出す。
     """
     out = {}
-    for x0, _, x1, _, w in words:
+    for word in words:
+        x1, w = word[2], word[4]
         if not is_number(w):
             continue
         i = min(range(len(anchors)), key=lambda j: abs(anchors[j] - x1))
