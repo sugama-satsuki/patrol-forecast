@@ -424,3 +424,12 @@ details.sect[open] > summary .sect-lead { color: var(--text-muted); font-weight:
 .spot-add #sp-error:empty { display: none; }
 .spot-add #sp-error { color: var(--danger); font-weight: 700; }
 .spot-add .primary { width: 100%; min-height: 44px; margin-top: 8px; border: 0; border-radius: 10px; background: var(--accent-fill); color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; }
+
+/* 被害の多い町丁目を地図で強調 */
+.hl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 10px; font-size: 13.5px; }
+.hl-bar > span { color: var(--text-muted); font-weight: 700; }
+.hl-bar button { min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid #ffb703; background: var(--bg-card); color: var(--text); font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.hl-bar.on { display: grid; gap: 8px; padding: 10px 12px; border-radius: 10px; background: rgba(255, 183, 3, 0.14); border: 2px solid #ffb703; }
+.hl-bar.on p { margin: 0; line-height: 1.6; }
+.hl-bar.on p b { display: block; }
+.hl-bar.on button { justify-self: start; }

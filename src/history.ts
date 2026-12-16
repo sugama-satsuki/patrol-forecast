@@ -59,6 +59,14 @@ export function townCounts(rows: HistoryRow[]): Array<{ town: number; n: number 
   return [...c.entries()].map(([town, n]) => ({ town, n })).sort((a, b) => b.n - a.n || a.town - b.town);
 }
 
+/** 被害の多い町丁目を上から n か所選ぶ（代表点の無い被害は除く）。同じ件数には同じ順位。tiedOut は境目で同じ件数なのに外れた数 */
+export function highlightTowns(counts: Array<{ town: number; n: number }>, n: number): { towns: Array<{ town: number; n: number; rank: number }>; tiedOut: number } {
+  const all = counts.filter((c) => c.town >= 0).sort((a, b) => b.n - a.n || a.town - b.town);
+  const towns = all.slice(0, n).map((c) => ({ ...c, rank: 1 + all.filter((x) => x.n > c.n).length }));
+  const last = towns.at(-1);
+  return { towns, tiedOut: last ? all.slice(n).filter((x) => x.n === last.n).length : 0 };
+}
+
 export type DayKind = 'rain' | 'dry';
 
 /** 1日の降水量から、雨の日（1mm以上）・降らない日（1mm未満）を決める。欠測は null */

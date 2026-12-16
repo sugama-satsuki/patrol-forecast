@@ -87,6 +87,7 @@ export const COLORS = {
   ramp: ['#cce3fd', '#6aabf1', '#2370cd', '#0e3d7e'],
   visit: '#1f9d63',
   avoid: '#6b7280',
+  highlight: '#ffb703',
 };
 
 const EMPTY = { type: 'FeatureCollection', features: [] };
@@ -104,7 +105,7 @@ export function addPatrolLayers(map: MachMap, opts: { dark: boolean; photo: bool
       firstSymbol,
     );
   }
-  for (const id of ['history', 'columns', 'route', 'user-spots', 'spot-hits', 'spots', 'incidents']) map.addSource(id, { type: 'geojson', data: EMPTY });
+  for (const id of ['history', 'highlight', 'columns', 'route', 'user-spots', 'spot-hits', 'spots', 'incidents']) map.addSource(id, { type: 'geojson', data: EMPTY });
 
   map.addLayer({
     id: 'history', type: 'circle', source: 'history',
@@ -115,6 +116,16 @@ export function addPatrolLayers(map: MachMap, opts: { dark: boolean; photo: bool
       'circle-stroke-color': opts.dark ? '#0b1220' : '#ffffff',
       'circle-stroke-width': 1,
     },
+  });
+
+  map.addLayer({
+    id: 'highlight', type: 'circle', source: 'highlight',
+    paint: { 'circle-radius': 20, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-color': COLORS.highlight, 'circle-stroke-width': 4 },
+  });
+  map.addLayer({
+    id: 'highlight-labels', type: 'symbol', source: 'highlight',
+    layout: { 'text-field': ['concat', ['to-string', ['get', 'rank']], '位'], 'text-size': 13, 'text-offset': [0, -2.3], 'text-allow-overlap': true },
+    paint: { 'text-color': opts.dark ? '#ffe08a' : '#7a4b00', 'text-halo-color': opts.dark ? '#0b1220' : '#ffffff', 'text-halo-width': 2 },
   });
 
   map.addLayer({
@@ -175,6 +186,8 @@ export interface PatrolData {
   incidents: unknown;
   /** 利用者が登録したスポット（避ける・必ず回る） */
   userSpots: unknown;
+  /** 強調する町丁目（実績の多い順） */
+  highlight: unknown;
 }
 
 export function pushPatrolData(map: MachMap, data: PatrolData): void {
@@ -185,4 +198,5 @@ export function pushPatrolData(map: MachMap, data: PatrolData): void {
   map.getSource('spot-hits')?.setData(data.spotHits);
   map.getSource('incidents')?.setData(data.incidents);
   map.getSource('user-spots')?.setData(data.userSpots);
+  map.getSource('highlight')?.setData(data.highlight);
 }

@@ -27,7 +27,7 @@ import { firstSlot, hitSpotIds } from './trial';
 import { majorOf, majorRanking, majorTotals, type MajorCrimes } from './major';
 import { activeSection, isOpen, sectionHtml } from './sections';
 import { hashOf, MODES, modeFromHash, tabOf, trialToggle, type Mode } from './view';
-import { dateOf, monthlyCounts, monthlyRain, topDays, townCounts, townProfile, crossTab, dayKind, DIMENSIONS, heatBin, heatBins, type CrossTable, type DimKey, type HistoryRow } from './history';
+import { dateOf, highlightTowns, monthlyCounts, monthlyRain, topDays, townCounts, townProfile, crossTab, dayKind, DIMENSIONS, heatBin, heatBins, type CrossTable, type DimKey, type HistoryRow } from './history';
 import { activeFilterLabel, applyFilters, BLOCK_NAMES, describeFilters, emptyFilters, facetCounts, FILTER_DIMS, funnel, matchesDay, type FilterContext, type FilterKey, type Filters } from './filter';
 import { boundsOf, columnPolygon, isNightBlock, type LngLat } from './geo';
 import { findTown, parseSpots, planWithSpots, SPOT_ACTIONS, spotsFor, type SpotPlan, type UserSpot } from './spots';
@@ -250,7 +250,7 @@ const state = {
   basemap: (localStorage.getItem('patrol:basemap') as BasemapKind | null) ?? 'plain',
   spots: parseSpots(localStorage.getItem(SPOTS_KEY)),
   spotAddOpen: false,
-  hist: { city: '' as string, f: emptyFilters() as Filters, open: new Set<FilterKey>(['year', 'type', 'block', 'weather']), focusDay: null as number | null, crossRow: 'dow' as DimKey, crossCol: 'hour' as DimKey, crossMode: 'count' as 'count' | 'perDay' },
+  hist: { city: '' as string, f: emptyFilters() as Filters, open: new Set<FilterKey>(['year', 'type', 'block', 'weather']), focusDay: null as number | null, crossRow: 'dow' as DimKey, crossCol: 'hour' as DimKey, crossMode: 'count' as 'count' | 'perDay', hlTop: 0 },
 };
 
 const cityTownIds = () => towns.filter((t) => t.city === state.city).map((t) => t.id);
@@ -533,6 +533,20 @@ function userSpotsResult(active: UserSpot[], sp: SpotPlan): string {
     <p class="note">登録した予定は、予測でも実績でもありません。見込み件数は、ここにある予定を考えに入れていません。</p>`;
 }
 
+// ---------- 被害の多い町丁目を地図で強調 ----------
+const HL_OPTIONS = [3, 5, 10];
+function hlControl(hl: ReturnType<typeof highlightTowns> | null, what: string): string {
+  if (!hl) return `<div class="hl-bar"><span>地図で強調：</span>${HL_OPTIONS.map((n) => `<button type="button" data-hl="${n}">上位${n}</button>`).join('')}</div>`;
+  return `<div class="hl-bar on" role="status"><p><b>地図で強調しています</b>${esc(what)}のうち、多かった町丁目 上位${hl.towns.length}か所${TAG.fact}${hl.tiedOut ? `（同じ件数でほかに ${hl.tiedOut}か所あります）` : ''}</p><button type="button" data-hl="0">強調をやめる</button></div>`;
+}
+/** 町丁目に地図を合わせる */
+function fitTowns(ids: number[]): void {
+  if (!map || !ids.length) return;
+  const pts = ids.map((id): LngLat => [townsById.get(id)!.lng, townsById.get(id)!.lat]);
+  const compact = window.matchMedia('(max-width: 1023px)').matches;
+  map.fitBounds(boundsOf(pts), { padding: compact ? { top: 160, bottom: 110, left: 48, right: 48 } : { top: 120, bottom: 100, left: 380, right: 460 }, maxZoom: 15, pitch: 40, bearing: -15, duration: 600 });
+}
+
 // ---------- 結果 ----------
 function kpi(label: string, value: string, unit: string, sub: string, cls: string, tag: string): string {
   return `<div class="kpi ${cls}"><div class="kpi-label">${label}${tag}</div><div class="kpi-value">${value}<small>${unit}</small></div><div class="kpi-sub">${sub}</div></div>`;
@@ -594,7 +608,7 @@ function townDetail(id: number): string {
   </div>`;
 }
 
-interface MapView { risks: Map<number, number>; order: number[]; incidents: Incident[]; ids: number[]; mult: Multipliers; base: Base; history?: Array<{ town: number; n: number }>; spots?: UserSpot[]; spotPlan?: SpotPlan }
+interface MapView { risks: Map<number, number>; order: number[]; incidents: Incident[]; ids: number[]; mult: Multipliers; base: Base; history?: Array<{ town: number; n: number }>; highlight?: Array<{ town: number; n: number; rank: number }>; spots?: UserSpot[]; spotPlan?: SpotPlan }
 let lastView: MapView | null = null;
 /** 過去データで試す月の、被害のあった日・時間帯ごとの成績 */
 let lastSlots: SlotEval[] = [];
@@ -966,6 +980,7 @@ function renderHistory(): void {
   const uses = (k: DimKey) => h.crossRow === k || h.crossCol === k;
   const usesWeather = uses('weather') || uses('temp');
   const tc = townCounts(rows);
+  const hl = h.hlTop ? highlightTowns(tc, h.hlTop) : null;
   const noPoint = rows.filter((r) => r[1] < 0).length;
   const peak = [...months].sort((a, b) => b.n - a.n)[0];
   const place = h.city || '沖縄県全体';
@@ -1001,6 +1016,7 @@ function renderHistory(): void {
     </div>
     ${sect('towns', '町丁目', '被害の多い町丁目<span class="tag fact">実績</span><span class="tag est">代表点</span>', topN[0] ? `1位 ${esc(townsById.get(topN[0].town)!.name)} ${topN[0].n}件` : '被害なし', `
       <p class="note">巡回先の候補になる場所です。巡回先は、こうした過去の件数をもとに選んでいます。押すと、その町丁目の時間帯ごとの被害と最近の被害が出ます。</p>
+      ${topN.length ? hlControl(hl, sentence) : ''}
       ${topN.length
         ? `<ul class="bars towns">${topN
             .map((t) => {
@@ -1052,7 +1068,7 @@ function renderHistory(): void {
   const focusIncidents: Incident[] = (focus?.rows ?? [])
     .filter((r) => r[1] >= 0)
     .map((r) => ({ t: r[1], d: dateOf(history.start, r[2]), b: r[3] < 0 ? -1 : Math.floor(r[3] / 6), type: typeKeys[r[4]] }));
-  lastView = { risks: new Map(), order: [], incidents: focusIncidents, ids: [], mult: {}, base: {}, history: tc };
+  lastView = { risks: new Map(), order: [], incidents: focusIncidents, ids: [], mult: {}, base: {}, history: tc, highlight: hl?.towns };
   renderSectNav();
   setNight(h.f.block.length > 0 && h.f.block.every((b) => isNightBlock(b)));
   pushMap();
@@ -1095,6 +1111,14 @@ $('results').addEventListener('click', (e) => {
   if (modeBtn) {
     state.hist.crossMode = modeBtn.dataset.v as 'count' | 'perDay';
     render();
+    return;
+  }
+  const hlBtn = target.closest('button[data-hl]') as HTMLButtonElement | null;
+  if (hlBtn) {
+    state.hist.hlTop = Number(hlBtn.dataset.hl);
+    render();
+    if (state.hist.hlTop) fitTowns((lastView?.highlight ?? []).map((t) => t.town));
+    else fitCity();
     return;
   }
   const el = e.target as HTMLElement;
@@ -1356,6 +1380,13 @@ function pushMap(): void {
     spotHits: fc(
       v.order.filter((id) => hits.has(id)).map((id) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: pt(id) }, properties: { id } })),
     ),
+    highlight: fc(
+      (v.highlight ?? []).map((t) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: pt(t.town) },
+        properties: { id: t.town, rank: t.rank, tip: `${t.rank}位 ${townsById.get(t.town)!.name}：${t.n}件（実績・位置は町丁目の代表点）` },
+      })),
+    ),
     userSpots: fc(
       (v.spots ?? []).filter((s) => townsById.has(s.town)).map((s) => ({
         type: 'Feature',
@@ -1568,29 +1599,63 @@ const toolTrial: WebMcpTool = {
   },
 };
 
-const toolHistory: WebMcpTool = {
-  name: 'get_past_incidents',
-  description: `${history.start}〜${history.end}に実際に起きた被害（警察が公開した記録）を、地域と条件で絞って数え、画面の「過去の被害」もその条件に切り替えます。予測は入っていません。条件の項目と選択肢の名前は get_patrol_options の history.filters にあります。`,
+/** 過去の被害の画面を、ツールに渡された地域と条件に切り替える */
+function showHistory(input: Record<string, unknown>, hlTop: number): { city: string; f: Filters } {
+  const raw = input.city == null ? '' : String(input.city).trim();
+  const city = raw === '' || raw === '沖縄県全体' || raw === '県全体' ? '' : parseCity(raw, history.cities);
+  const f = filtersFromLabels(input.filters, filterContext());
+  setMode('history');
+  Object.assign(state.hist, { city, f, focusDay: null, hlTop });
+  state.focusTown = null;
+  render();
+  return { city, f };
+}
+const HISTORY_INPUT = {
+  city: { type: 'string', description: '地域（例：那覇市）。沖縄県全体なら「沖縄県全体」か省く' },
+  filters: {
+    type: 'object',
+    description: '絞る条件。{ 項目: [選択肢の名前, …] }。同じ項目の中は「または」、項目どうしは「かつ」。例：2025年9月の自転車盗なら { "year": ["2025年"], "month": ["9月"], "type": ["自転車盗"] }',
+    properties: Object.fromEntries(FILTER_DIMS.map((d) => [d.key, { type: 'array', items: { type: 'string' }, description: d.name }])),
+  },
+};
+
+const toolHighlight: WebMcpTool = {
+  name: 'highlight_places',
+  description: `「この月に〇〇の被害が多かった場所は？」に答えます。${history.start}〜${history.end}に実際に起きた被害（実績）を地域と条件で絞り、被害の多かった町丁目を上から選んで、地図で強調し、そこへ地図を動かします。画面は「過去の被害」に切り替わります。予測は入っていません。`,
   inputSchema: {
     type: 'object',
     properties: {
-      city: { type: 'string', description: '地域（例：那覇市）。沖縄県全体なら「沖縄県全体」か省く' },
-      filters: {
-        type: 'object',
-        description: '絞る条件。{ 項目: [選択肢の名前, …] }。同じ項目の中は「または」、項目どうしは「かつ」。例：{ "year": ["2024年"], "block": ["夜（18〜24時）"] }',
-        properties: Object.fromEntries(FILTER_DIMS.map((d) => [d.key, { type: 'array', items: { type: 'string' }, description: d.name }])),
-      },
+      ...HISTORY_INPUT,
+      top: { type: 'integer', enum: HL_OPTIONS, description: '強調する町丁目の数（省くと5）' },
     },
   },
   execute: async (input) => {
-    const raw = input.city == null ? '' : String(input.city).trim();
-    const city = raw === '' || raw === '沖縄県全体' || raw === '県全体' ? '' : parseCity(raw, history.cities);
-    const ctx = filterContext();
-    const f = filtersFromLabels(input.filters, ctx);
-    setMode('history');
-    Object.assign(state.hist, { city, f, focusDay: null });
-    state.focusTown = null;
-    render();
+    const top = parseOption(input.top, HL_OPTIONS, '強調する数', 5);
+    const { city, f } = showHistory(input, top);
+    const hl = lastView?.highlight ?? [];
+    fitTowns(hl.map((t) => t.town));
+    const tied = highlightTowns(townCounts(lastHistRows), top).tiedOut;
+    return {
+      screen: '過去の被害（地図で強調）',
+      conditions: { city: city || '沖縄県全体', filters: describeFilters(f, filterContext(), city || '沖縄県全体') },
+      actual: {
+        data_kind: DATA_KIND.actual,
+        incidents: lastHistRows.length,
+        highlighted: hl.map((t) => ({ rank: t.rank, town: townsById.get(t.town)!.name, city: townsById.get(t.town)!.city, incidents: t.n, lng: round(townsById.get(t.town)!.lng, 5), lat: round(townsById.get(t.town)!.lat, 5) })),
+        tied_but_not_shown: tied,
+        incidents_without_town: lastHistRows.filter((r) => r[1] < 0).length,
+      },
+      notes: ['位置（lng・lat）は町丁目の代表点で、被害の起きた地点そのものではありません。', ...(hl.length ? [] : ['この条件の被害はありません。'])],
+    };
+  },
+};
+
+const toolHistory: WebMcpTool = {
+  name: 'get_past_incidents',
+  description: `${history.start}〜${history.end}に実際に起きた被害（警察が公開した記録）を、地域と条件で絞って数え、画面の「過去の被害」もその条件に切り替えます。予測は入っていません。条件の項目と選択肢の名前は get_patrol_options の history.filters にあります。`,
+  inputSchema: { type: 'object', properties: HISTORY_INPUT },
+  execute: async (input) => {
+    const { city, f } = showHistory(input, 0);
     fitCity();
     const rows = lastHistRows;
     const count = (key: (r: HistoryRow) => string) => {
@@ -1722,7 +1787,7 @@ const toolRemoveSpot: WebMcpTool = {
   },
 };
 
-const PATROL_TOOLS = [toolOptions, toolPlan, toolTrial, toolHistory, toolMajor, toolAddSpot, toolListSpots, toolRemoveSpot];
+const PATROL_TOOLS = [toolOptions, toolPlan, toolTrial, toolHistory, toolHighlight, toolMajor, toolAddSpot, toolListSpots, toolRemoveSpot];
 
 // ---------- はじめ ----------
 renderViews();
