@@ -433,3 +433,17 @@ details.sect[open] > summary .sect-lead { color: var(--text-muted); font-weight:
 .hl-bar.on p { margin: 0; line-height: 1.6; }
 .hl-bar.on p b { display: block; }
 .hl-bar.on button { justify-self: start; }
+
+/* 県警の統計書 */
+.sect h4.sub { margin: 10px 0 2px; font-size: 13px; color: var(--text-muted); }
+.stats-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0; }
+.stats-pick label { display: grid; gap: 4px; font-size: 12.5px; color: var(--text-muted); font-weight: 700; }
+.stats-pick select { min-height: 40px; font-size: 14px; }
+.book-search { display: flex; gap: 6px; margin: 6px 0; }
+.book-search input { flex: 1; min-width: 0; min-height: 42px; padding: 8px 10px; font-size: 15px; border-radius: 8px; border: 1px solid var(--bg-sub-strong); background: var(--bg-card); color: var(--text); }
+.book-search button { min-height: 42px; padding: 0 16px; border: 0; border-radius: 8px; background: var(--accent-fill); color: #fff; font-weight: 700; font-size: 15px; cursor: pointer; }
+.book-hits { margin: 6px 0 0; padding-left: 1.4em; font-size: 13px; }
+.book-hits li + li { margin-top: 8px; }
+.book-hits a { display: block; color: var(--accent); }
+.book-hits span { display: block; color: var(--text-muted); line-height: 1.6; overflow-wrap: anywhere; }
+#sec-stats .bars li { grid-template-columns: minmax(0, 1fr) 70px 64px; }
