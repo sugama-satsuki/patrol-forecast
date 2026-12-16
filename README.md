@@ -64,6 +64,20 @@ GEONICDB_TOKEN=... GEONICDB_URL=https://playground.geonicdb.geolonia.com node sc
 
 GitHub Pages に出すときは、リポジトリの Secrets に `VITE_GEOLONIA_API_KEY`（地図）と `VITE_GEONICDB_API_KEY`（GeonicDB）を入れます。地図のキーには許可する URL に `https://sugama-satsuki.github.io` を足します。
 
+## AI エージェントから使う（WebMCP）
+
+WebMCP に対応したブラウザでは、このページの機能をツールとして AI エージェントに渡します。対応していないブラウザでは何もしません。
+
+| ツール | すること | 画面 |
+| --- | --- | --- |
+| `get_patrol_options` | 選べる地域・時間帯・天気・か所数・試せる月・過去の被害の条件を返す | 変えない |
+| `make_patrol_plan` | 巡回先と回る順番を出す（予測） | 今日の提案に切り替える |
+| `check_with_past_data` | 過去の月で、予測で選んだ巡回先と実際の被害を比べる | 過去データで試すに切り替える |
+| `get_past_incidents` | 地域と条件で絞った、実際に起きた被害を数える（実績） | 過去の被害に切り替える |
+| `get_major_crimes` | 市町村別の重要犯罪の年間件数（2024年・県警の統計書）を返す（実績） | 変えない |
+
+結果は、予測（`predicted`）・実績（`actual`）・計算（`calculated`、直線距離など）・検証（`six_month_score`）を別の項目に分け、それぞれに `data_kind` で確かさを書いています。巡回先の緯度経度は町丁目の代表点です。
+
 ## 注意
 
 - 警察に届けられた被害だけが対象です。届けが多い地域ほど「危ない」と出やすく、巡回が増えるとさらに届けが増える、という偏りが起こりえます。
