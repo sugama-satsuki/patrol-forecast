@@ -45,10 +45,13 @@ def number_anchors(pages, n):
     return anchors
 
 
-def parse_page(words, anchors, keys, page_label):
-    """1 ページから [(警察署名, 刑法犯総数の値, [(交番・駐在所名, 値)])] を作る。"""
+def parse_page(words, anchors, keys, page_label, station=None, col_tol=COL_TOL):
+    """1 ページから [(警察署名, 刑法犯総数の値, [(交番・駐在所名, 値)])] を作る。
+
+    station はページに警察署名が無いときに使う署名。col_tol は数字を列に割り当てるときの許す差。
+    """
     stations = []
-    label = None
+    label = station
     current = None
     for y, ws in group_rows(words, ROW_TOL):
         texts = [w[4] for w in ws]
@@ -65,12 +68,12 @@ def parse_page(words, anchors, keys, page_label):
         if name == TOTAL_NAME:
             if label is None:
                 raise ValueError(f'{where}: 警察署名より前に刑法犯総数がある')
-            v = {keys[i]: n for i, n in assign_columns(nums, anchors, COL_TOL, where).items()}
+            v = {keys[i]: n for i, n in assign_columns(nums, anchors, col_tol, where).items()}
             current = (label, v, [])
             stations.append(current)
             continue
         if current is not None and name:
-            v = {keys[i]: n for i, n in assign_columns(nums, anchors, COL_TOL, where).items()}
+            v = {keys[i]: n for i, n in assign_columns(nums, anchors, col_tol, where).items()}
             current[2].append((name, v))
             continue
         if nums:

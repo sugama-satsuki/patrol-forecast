@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import fs from 'node:fs';
-import { cityStats, findStatType, kobanStats, rankCities, searchBook, type KobanCounts, type PenalByCity, type StatsText } from '../src/stats';
+import { cityStats, findMethods, findStatType, kobanMethods, kobanStats, rankCities, searchBook, theftByKoban, topKoban, type KobanCounts, type PenalByCity, type StatsText, type TheftMethods } from '../src/stats';
 
 const types = [
   { key: 'total', label: '刑法犯総数', group: null, subtotal: true },
@@ -113,5 +113,68 @@ describe('公開しているデータが、この形で読める', () => {
   test('本文：市町村別の表のページが見つかる', () => {
     const b: StatsText = data('stats_text.json');
     expect(searchBook(b, '刑法犯罪種別市町村別認知件数', 20).hits.some((h) => h.page === 234)).toBe(true);
+  });
+});
+
+describe('窃盗の手口別・交番別の件数（統計書の実績）', () => {
+  const methods = [
+    { key: 'burglary_total', label: '総数', group: '侵入盗', subtotal: true },
+    { key: 'empty_house', label: '空き巣', group: '侵入盗', subtotal: false },
+    { key: 'burglary_other', label: 'その他', group: '侵入盗', subtotal: false },
+    { key: 'bike_locked', label: '自転車盗（施錠あり）', group: '乗り物盗', subtotal: false },
+    { key: 'bike_unlocked', label: '自転車盗（施錠なし）', group: '乗り物盗', subtotal: false },
+    { key: 'shopping', label: '買物盗', group: '非侵入盗', subtotal: false },
+    { key: 'non_burglary_other', label: 'その他', group: '非侵入盗', subtotal: false },
+  ];
+  const theft: TheftMethods = {
+    year: 2024, measure: '認知件数', source: { name: '表', url: 'u', pages: '1' }, methods,
+    stations: [
+      { station: '那覇警察署', total: [5, 3, 2, 4, 6, 1, 0], koban: [{ name: '県庁前', counts: [4, 3, 1, 1, 5, 1, 0] }, { name: '不明', counts: [1, 0, 1, 3, 1, 0, 0] }] },
+      { station: '名護警察署', total: [2, 2, 0, 1, 1, null, 3], koban: [{ name: '大北', counts: [2, 2, 0, 1, 1, null, 3] }] },
+    ],
+  };
+  test('手口は名前・英字のキー・「侵入盗の総数」の形で探せる', () => {
+    expect(findMethods(theft, '空き巣').map((m) => m.key)).toEqual(['empty_house']);
+    expect(findMethods(theft, 'bike_locked').map((m) => m.key)).toEqual(['bike_locked']);
+    expect(findMethods(theft, '侵入盗の総数').map((m) => m.key)).toEqual(['burglary_total']);
+    expect(findMethods(theft, '侵入盗').map((m) => m.key)).toEqual(['burglary_total']);
+  });
+  test('「自転車盗」のように、施錠あり・なしに分かれた手口はまとめて探す', () => {
+    expect(findMethods(theft, '自転車盗').map((m) => m.key)).toEqual(['bike_locked', 'bike_unlocked']);
+  });
+  test('「その他」のように組がいくつもある名前や、知らない手口は、候補を挙げて断る', () => {
+    expect(() => findMethods(theft, 'その他')).toThrow(/侵入盗のその他、非侵入盗のその他/);
+    expect(() => findMethods(theft, '強盗')).toThrow(/空き巣/);
+  });
+  test('警察署の交番を、手口の件数の多い順に並べる（まとめた手口は足す）', () => {
+    const r = theftByKoban(theft, '那覇', findMethods(theft, '自転車盗'));
+    expect(r.station).toBe('那覇警察署');
+    expect(r.koban).toEqual([{ name: '県庁前', n: 6 }, { name: '不明', n: 4 }]);
+    expect(r.total).toBe(10);
+  });
+  test('表に列が無い手口（null）は 0 にせず、分からないとして返す', () => {
+    const r = theftByKoban(theft, '名護', findMethods(theft, '買物盗'));
+    expect(r.total).toBeNull();
+    expect(r.koban).toEqual([{ name: '大北', n: null }]);
+  });
+  test('県内の交番を、手口の件数の多い順に並べる（不明と、件数の分からない交番は外す）', () => {
+    expect(topKoban(theft, findMethods(theft, '空き巣'), 5)).toEqual([
+      { station: '那覇警察署', name: '県庁前', n: 3 },
+      { station: '名護警察署', name: '大北', n: 2 },
+    ]);
+    expect(topKoban(theft, findMethods(theft, '買物盗'), 5)).toEqual([{ station: '那覇警察署', name: '県庁前', n: 1 }]);
+  });
+  test('交番の名前から、すべての手口の件数を返す', () => {
+    const r = kobanMethods(theft, '県庁前');
+    expect(r).toHaveLength(1);
+    expect(r[0]!.station).toBe('那覇警察署');
+    expect(r[0]!.counts['侵入盗の空き巣']).toBe(3);
+    expect(r[0]!.counts['非侵入盗のその他']).toBe(0);
+  });
+  test('公開しているデータ：手口の合計が交番別の罪種の表と合う', () => {
+    const t: TheftMethods = JSON.parse(fs.readFileSync('public/data/theft_methods_koban.json', 'utf8'));
+    const sum = (key: string) => t.stations.reduce((a, s) => a + (s.total[t.methods.findIndex((m) => m.key === key)] ?? 0), 0);
+    expect(sum('burglary_total')).toBe(398);
+    expect(topKoban(t, findMethods(t, 'ひったくり'), 3).length).toBeGreaterThan(0);
   });
 });

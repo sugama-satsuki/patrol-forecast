@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import build_stats_text as st  # noqa: E402
 import extract_koban as kb  # noqa: E402
 import extract_penal_by_city as city  # noqa: E402
+import extract_theft_methods as tm  # noqa: E402
 import pdf_table as t  # noqa: E402
 
 
@@ -251,6 +252,170 @@ class StatsText(unittest.TestCase):
         self.assertEqual(st.page_numbers(ws, 841.0), [206])
         high = [(x0, 100, x1, 110, w) for x0, _, x1, _, w in ws]
         self.assertEqual(st.page_numbers(high, 841.0), [])
+
+
+def label_line(xc, text, y0=100.0):
+    """見出しの 1 行（ふつうの向きの座標で中心 x が xc）を 1 文字ずつの単語にする。"""
+    return [(xc - 4, y0 + 10 * i, xc + 4, y0 + 10 * i + 8, c) for i, c in enumerate(text)]
+
+
+def theft_row(**values):
+    """手口の全列の値の dict。指定の無い列は 0。"""
+    return {k: values.get(k, 0) for k in tm.METHOD_KEYS}
+
+
+class TheftLabelCells(unittest.TestCase):
+    def test_parentheses_and_order_are_ignored_when_comparing_labels(self):
+        self.assertEqual(tm.label_chars('自動車盗（キーあり）'), tm.label_chars('キあり ー 自動車盗'))
+
+    def test_one_line_labels_become_one_cell_each(self):
+        words = label_line(10, '空き巣') + label_line(38.6, '忍込み')
+        cells = tm.label_cells(words)
+        self.assertEqual([c for c, _ in cells], [10, 38.6])
+
+    def test_vertical_label_split_into_lines_is_joined_until_it_matches_a_method(self):
+        words = (label_line(10, 'キあり') + label_line(15.7, '（ー）') + label_line(19.8, '自動車盗')
+                 + label_line(39, 'キなし') + label_line(43, '（ー）') + label_line(49, '自動車盗'))
+        cells = tm.label_cells(words)
+        self.assertEqual(len(cells), 2)
+        self.assertAlmostEqual(cells[0][0], (10 + 15.7 + 19.8) / 3)
+        self.assertEqual(cells[1][1], tm.label_chars('自動車盗（キーなし）'))
+
+    def test_lines_two_points_apart_stay_in_their_own_labels(self):
+        words = (label_line(100, 'キなし') + label_line(104, '（ー）') + label_line(110, 'オトバイ盗')
+                 + label_line(114.2, 'ー') + label_line(116.3, '施錠あり') + label_line(120, '（）')
+                 + label_line(126, '自転車盗'))
+        cells = tm.label_cells(words)
+        self.assertEqual([c[1] for c in cells],
+                         [tm.label_chars('オートバイ盗（キーなし）'), tm.label_chars('自転車盗（施錠あり）')])
+
+    def test_unknown_label_is_an_error(self):
+        with self.assertRaises(ValueError):
+            tm.label_cells(label_line(10, '空き巣') + label_line(40, '謎ねらい'))
+
+
+class TheftMatchMethods(unittest.TestCase):
+    def cells(self, *labels):
+        return [(i * 28.6, tm.label_chars(l)) for i, l in enumerate(labels)]
+
+    def test_total_and_other_take_the_group_of_their_neighbours(self):
+        keys = tm.match_methods(self.cells('総数', '空き巣', 'その他', '総数', '自転車盗（施錠なし）'),
+                                [m for m in tm.METHODS if m[0] in (
+                                    'burglary_total', 'empty_house', 'burglary_other',
+                                    'vehicle_total', 'bicycle_unlocked', 'non_burglary_total', 'non_burglary_other')])
+        self.assertEqual(keys, ['burglary_total', 'empty_house', 'burglary_other', 'vehicle_total', 'bicycle_unlocked'])
+
+    def test_full_non_burglary_header_maps_in_print_order(self):
+        labels = [l for k, l, g, _ in tm.METHODS if g == tm.NON_BURGLARY and k != 'en_route']
+        keys = tm.match_methods(self.cells(*labels))
+        self.assertEqual(keys[0], 'non_burglary_total')
+        self.assertEqual(keys[-1], 'non_burglary_other')
+        self.assertEqual(len(keys), 24)
+
+    def test_a_method_missing_from_the_header_is_allowed(self):
+        keys = tm.match_methods(self.cells('総数', '訪問盗', '途中ねらい', 'その他'))
+        self.assertEqual(keys, ['non_burglary_total', 'visiting', 'en_route', 'non_burglary_other'])
+
+    def test_wrong_order_is_an_error(self):
+        with self.assertRaises(ValueError):
+            tm.match_methods(self.cells('総数', '訪問盗', '買物盗', 'その他'))
+
+    def test_same_method_twice_is_an_error(self):
+        with self.assertRaises(ValueError):
+            tm.match_methods(self.cells('総数', '訪問盗', '訪問盗'))
+
+
+class TheftGrid(unittest.TestCase):
+    def test_equal_spacing_from_label_centers(self):
+        cols, off = tm.grid([100, 128.6, 157.2, 185.8])
+        self.assertEqual([round(c, 1) for c in cols], [100, 128.6, 157.2, 185.8])
+        self.assertEqual(off, [])
+
+    def test_one_shifted_label_does_not_move_the_columns(self):
+        cols, off = tm.grid([100, 128.6, 145.0, 185.8, 214.4])
+        self.assertAlmostEqual(cols[2], 157.2, places=1)
+        self.assertEqual(off, [2])
+
+
+class TheftBlocks(unittest.TestCase):
+    def w(self, y, text, name=False):
+        return (10, y, 18, y + 8, text, name)
+
+    def test_page_is_split_at_each_method_heading(self):
+        words = [self.w(70, '豊見城警察署'), self.w(90, '手口'), self.w(100, '総'), self.w(330, '手口'), self.w(340, '総')]
+        blocks = tm.split_blocks(words)
+        self.assertEqual([st for st, _ in blocks], ['豊見城警察署', '豊見城警察署'])
+        self.assertEqual([[w[4] for w in b] for _, b in blocks], [['手口', '総'], ['手口', '総']])
+
+    def test_station_name_before_the_second_block_belongs_to_it(self):
+        words = [self.w(70, 'Ａ警察署'), self.w(90, '手口'), self.w(300, 'Ｂ警察署'), self.w(330, '手口')]
+        self.assertEqual([st for st, _ in tm.split_blocks(words)], ['Ａ警察署', 'Ｂ警察署'])
+
+    def a_keys(self):
+        return tm.GROUP_KEYS[tm.BURGLARY] + tm.GROUP_KEYS[tm.VEHICLE]
+
+    def test_two_groups_of_one_station_merge_by_koban_name(self):
+        a = ('那覇警察署', self.a_keys(), theft_row(burglary_total=1, empty_house=1),
+             [('県庁前', theft_row(burglary_total=1, empty_house=1)), ('儀間', {})])
+        b = ('那覇警察署', tm.GROUP_KEYS[tm.NON_BURGLARY], {'non_burglary_total': 2, 'shoplifting': 2},
+             [('県庁前', {'non_burglary_total': 2, 'shoplifting': 2})])
+        stations, covered = tm.merge_blocks([a, b])
+        self.assertEqual(len(stations), 1)
+        name, keys, total, koban = stations[0]
+        self.assertEqual(keys, tm.METHOD_KEYS)
+        self.assertEqual(total['shoplifting'], 2)
+        self.assertEqual(dict(koban)['県庁前']['empty_house'], 1)
+        self.assertEqual(dict(koban)['県庁前']['shoplifting'], 2)
+        self.assertEqual(covered[('那覇警察署', '儀間')], [tm.BURGLARY, tm.VEHICLE])
+
+    def test_same_group_twice_for_one_station_is_an_error(self):
+        b = ('那覇警察署', tm.GROUP_KEYS[tm.NON_BURGLARY], {}, [])
+        with self.assertRaises(ValueError):
+            tm.merge_blocks([b, b])
+
+    def test_block_fails_when_koban_rows_do_not_add_up(self):
+        keys = tm.GROUP_KEYS[tm.NON_BURGLARY]
+        total = {'non_burglary_total': 3, 'shoplifting': 3}
+        koban = [('県庁前', {'non_burglary_total': 2, 'shoplifting': 2})]
+        with self.assertRaises(ValueError):
+            tm.validate_blocks([('那覇警察署', keys, total, koban)])
+
+    def test_block_fails_when_group_total_differs_from_printed_methods(self):
+        keys = tm.GROUP_KEYS[tm.NON_BURGLARY]
+        total = {'non_burglary_total': 3, 'shoplifting': 2}
+        with self.assertRaises(ValueError):
+            tm.validate_blocks([('那覇警察署', keys, total, [('県庁前', dict(total))])])
+
+    def test_unprinted_method_is_null_not_zero(self):
+        keys = [k for k in tm.METHOD_KEYS if k != 'shopping']
+        data = tm.build([('名護警察署', keys, {'visiting': 1}, [])], 242, 261)
+        counts = dict(zip(tm.METHOD_KEYS, data['stations'][0]['total']))
+        self.assertIsNone(counts['shopping'])
+        self.assertEqual(counts['visiting'], 1)
+        self.assertEqual(counts['en_route'], 0)
+
+
+class TheftStationTable(unittest.TestCase):
+    def test_coarse_methods_map_to_sums_of_fine_methods(self):
+        self.assertEqual(tm.station_table_keys(tm.VEHICLE, '自動車盗'), ['car_key', 'car_no_key'])
+        self.assertEqual(tm.station_table_keys(tm.NON_BURGLARY, 'その他'),
+                         ['shopping', 'visiting', 'non_burglary_other'])
+        self.assertEqual(tm.station_table_keys(tm.BURGLARY, 'その他'), ['burglary_other'])
+        self.assertEqual(tm.station_table_keys(None, '乗り物盗'), ['vehicle_total'])
+
+    def test_station_counts_must_match_the_station_table(self):
+        keys = list(tm.METHOD_KEYS)
+        stations = [('那覇警察署', keys, theft_row(vehicle_total=3, car_key=1, car_no_key=2), [])]
+        tm.validate_station_table(stations, [(tm.VEHICLE, '自動車盗', {'総数': 3, '那覇警察署': 3})])
+        with self.assertRaises(ValueError):
+            tm.validate_station_table(stations, [(tm.VEHICLE, '自動車盗', {'総数': 3, '那覇警察署': 2})])
+
+    def test_nonzero_count_for_an_unprinted_method_is_an_error(self):
+        keys = [k for k in tm.METHOD_KEYS if k != 'en_route']
+        stations = [('那覇警察署', keys, theft_row(), [])]
+        tm.validate_station_table(stations, [(tm.NON_BURGLARY, '途中ねらい', {'那覇警察署': 0})])
+        with self.assertRaises(ValueError):
+            tm.validate_station_table(stations, [(tm.NON_BURGLARY, '途中ねらい', {'那覇警察署': 1})])
 
 
 if __name__ == '__main__':
