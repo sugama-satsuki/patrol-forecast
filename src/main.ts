@@ -25,6 +25,7 @@ import { breakdownOf, expectedByType } from './breakdown';
 import { fetchAllEntities, getToken, incidentsToHistory, INCIDENT_ATTRS, testMonthIncidents, WEATHER_ATTRS, weatherToSeries, type HistoryData } from './geonicdb';
 import { firstSlot, hitSpotIds } from './trial';
 import { majorOf, majorRanking, majorTotals, type MajorCrimes } from './major';
+import { cityStats, findStatType, kobanStats, rankCities, searchBook, type KobanCounts, type PenalByCity, type StatsText } from './stats';
 import { activeSection, isOpen, sectionHtml } from './sections';
 import { hashOf, MODES, modeFromHash, tabOf, trialToggle, type Mode } from './view';
 import { dateOf, highlightTowns, monthlyCounts, monthlyRain, topDays, townCounts, townProfile, crossTab, dayKind, DIMENSIONS, heatBin, heatBins, type CrossTable, type DimKey, type HistoryRow } from './history';
@@ -198,6 +199,30 @@ function trialMonth(month: string): TrialMonth | null {
 let trialError = '';
 
 /** 重要犯罪の市町村別の年間件数（県警の統計書）。まだ読んでいなければ読み始めて null を返し、読み終わったら描き直す */
+/** 統計書のデータ。初めて使うときに読み、読み終わったら、過去の被害の画面なら描き直す */
+function lazyData<T>(file: string) {
+  let data: T | null = null;
+  let loading: Promise<T> | null = null;
+  let failed = false;
+  const fetchIt = (): Promise<T> => {
+    if (data) return Promise.resolve(data);
+    if (!loading) {
+      loading = load<T>(file)
+        .then((d) => { data = d; failed = false; return d; })
+        .catch((e: Error) => { failed = true; throw e; })
+        .finally(() => { loading = null; if (state.mode === 'history') render(); });
+    }
+    return loading;
+  };
+  return {
+    load: fetchIt,
+    get: (): T | null => { if (!data && !loading && !failed) fetchIt().catch(() => undefined); return data; },
+    failed: () => failed,
+  };
+}
+const penalData = lazyData<PenalByCity>('penal_by_city.json');
+const kobanData = lazyData<KobanCounts>('koban_counts.json');
+const bookData = lazyData<StatsText>('stats_text.json');
 let majorData: MajorCrimes | null = null;
 let majorState: 'idle' | 'loading' | 'error' = 'idle';
 let majorLoading: Promise<MajorCrimes> | null = null;
@@ -250,7 +275,7 @@ const state = {
   basemap: (localStorage.getItem('patrol:basemap') as BasemapKind | null) ?? 'plain',
   spots: parseSpots(localStorage.getItem(SPOTS_KEY)),
   spotAddOpen: false,
-  hist: { city: '' as string, f: emptyFilters() as Filters, open: new Set<FilterKey>(['year', 'type', 'block', 'weather']), focusDay: null as number | null, crossRow: 'dow' as DimKey, crossCol: 'hour' as DimKey, crossMode: 'count' as 'count' | 'perDay', hlTop: 0 },
+  hist: { city: '' as string, f: emptyFilters() as Filters, open: new Set<FilterKey>(['year', 'type', 'block', 'weather']), focusDay: null as number | null, crossRow: 'dow' as DimKey, crossCol: 'hour' as DimKey, crossMode: 'count' as 'count' | 'perDay', hlTop: 0, station: '那覇警察署', kobanType: 'total', bookQ: '' },
 };
 
 const cityTownIds = () => towns.filter((t) => t.city === state.city).map((t) => t.id);
@@ -905,6 +930,56 @@ function dayItem(day: number, list: HistoryRow[], station: WeatherData['regions'
   </details>`;
 }
 
+/** 統計書の欄：刑法犯の罪種別（市町村）、交番・駐在所別、本文の検索。どれも年間の実績 */
+function statsBlock(city: string): string {
+  const penal = penalData.get();
+  const koban = kobanData.get();
+  const title = `県警の統計書（${penal ? `${penal.year}年・` : ''}刑法犯）<span class="tag fact">実績</span>`;
+  if (!penal || !koban) return sect('stats', '統計書', title, '', `<p class="muted small">${penalData.failed() || kobanData.failed() ? '統計書のデータを読めませんでした。' : '読みこんでいます。'}</p>`, false);
+  const h = state.hist;
+  const groups = penal.types.map((t, i) => ({ t, i })).filter(({ t }) => t.subtotal && t.key !== 'total');
+  const bars = (counts: number[], items: Array<{ t: { label: string }; i: number }>) => {
+    const max = Math.max(...items.map(({ i }) => counts[i] ?? 0), 1);
+    return `<ul class="bars">${items.map(({ t, i }) => `<li><span>${esc(t.label)}</span><span class="bar"><span style="width:${((counts[i] ?? 0) / max) * 100}%"></span></span><span class="n">${fmt.format(counts[i] ?? 0)}件</span></li>`).join('')}</ul>`;
+  };
+  const row = city ? penal.cities.find((c) => c.city === city) : null;
+  const counts = row?.counts ?? penal.total.counts;
+  const cs = row ? cityStats(penal, city) : null;
+  const leafs = (g: string | null) => penal.types.map((t, i) => ({ t, i })).filter(({ t }) => !t.subtotal && t.group === g);
+  const detail = groups.map(({ t }) => `<h4 class="sub">${esc(t.group ?? '')}</h4>${bars(counts, leafs(t.group))}`).join('');
+  const lead = `${esc(city || '沖縄県全体')} ${fmt.format(counts[0] ?? 0)}件`;
+  const kt = findStatType(koban, h.kobanType);
+  const ks = kobanStats(koban, h.station, kt.key);
+  const kmax = Math.max(ks.koban[0]?.n ?? 1, 1);
+  const book = h.bookQ ? bookData.get() : null;
+  let found = '';
+  if (h.bookQ) {
+    if (!book) found = `<p class="muted small">${bookData.failed() ? '本文のデータを読めませんでした。' : '読みこんでいます。'}</p>`;
+    else {
+      const r = searchBook(book, h.bookQ, 20);
+      found = r.total
+        ? `<p class="small muted">「${esc(h.bookQ)}」を含むページ：${r.total}ページ${r.total > 20 ? '（上の20ページを表示）' : ''}</p><ol class="book-hits">${r.hits.map((x) => `<li><a href="${esc(book.source.pdf ?? book.source.url)}#page=${x.pdf_page}" target="_blank" rel="noopener noreferrer"><b>${x.page != null ? `${x.page}ページ` : `PDF ${x.pdf_page}枚目`}</b>${x.heading ? `・${esc(x.heading)}` : ''}</a><span>${esc(x.snippet)}</span></li>`).join('')}</ol>`
+        : `<p class="small muted">「${esc(h.bookQ)}」を含むページはありません。</p>`;
+    }
+  }
+  return sect('stats', '統計書', title, lead, `
+    <p class="note">県警の犯罪統計書から読み取った、${penal.year}年の1年間に認知した刑法犯の件数です。上の被害（街頭の盗みなど7罪種）とは別のデータで、左の条件では絞っていません。日付や地点が無いため、地図と巡回先の提案には入っていません。</p>
+    <h3 class="sub">${esc(city || '沖縄県全体')}の刑法犯 ${fmt.format(counts[0] ?? 0)}件${cs?.rank ? `<span class="muted small">（41市町村の中で多いほうから${cs.rank}番目・県全体の${Math.round(cs.shareOfOkinawa * 100)}%）</span>` : ''}</h3>
+    ${bars(counts, groups)}
+    <details class="more"><summary>罪種の内訳</summary>${detail}</details>
+    <h3 class="sub">交番・駐在所ごと</h3>
+    <div class="stats-pick">
+      <label><span>警察署</span><select id="stats-station">${koban.stations.map((x) => `<option ${x.station === ks.station ? 'selected' : ''}>${esc(x.station)}</option>`).join('')}</select></label>
+      <label><span>罪種</span><select id="stats-ktype">${koban.types.filter((t) => t.subtotal).map((t) => `<option value="${t.key}" ${t.key === kt.key ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select></label>
+    </div>
+    <p class="small muted">${esc(ks.station)}の${esc(kt.label)}：${fmt.format(ks.total)}件</p>
+    <ul class="bars">${ks.koban.map((k) => `<li><span>${esc(k.name)}</span><span class="bar"><span style="width:${(k.n / kmax) * 100}%"></span></span><span class="n">${fmt.format(k.n)}件</span></li>`).join('')}</ul>
+    <h3 class="sub">統計書の本文を探す</h3>
+    <div class="book-search"><input id="book-q" type="search" aria-label="統計書の本文から探す言葉" value="${esc(h.bookQ)}" placeholder="例：ひったくり"><button type="button" data-book-search>探す</button></div>
+    ${found}
+    ${explain(`出どころは<a href="${esc(penal.source.url)}" target="_blank" rel="noopener noreferrer">沖縄県警察「令和６年犯罪統計書」</a>の「刑法犯 罪種別 市町村別 認知件数」（${esc(penal.source.pages)}ページ）と「刑法犯 罪種別 交番・駐在所別 認知件数（警察署別）」（${esc(koban.source.pages)}ページ）です。PDF の表から読み取り、市町村・交番ごとの件数を足した数が表の合計と罪種ごとに合うこと、小計が内訳の合計と合うことを確かめています。空欄は 0件です。交番・駐在所の「不明」は、ほかの署の管内で起きたものや、起きた場所が分からないものです。交番・駐在所の位置は統計書に無いため、地図には出していません。本文の検索は PDF の文字をそのまま探すもので、表の数字は列がずれて見えることがあります。数字は元の PDF で確かめてください。`)}`, false);
+}
+
 function majorBlock(city: string): string {
   const data = majorCrimes();
   const title = `重要犯罪（${data ? `${data.year}年・` : ''}市町村別）<span class="tag fact">実績</span>`;
@@ -1062,7 +1137,8 @@ function renderHistory(): void {
         cross.excluded.unknownHour ? `発生時刻の分からない ${fmt.format(cross.excluded.unknownHour)}件は入れていません。` : '',
         cross.excluded.missingWeather ? `観測値の欠けた日の ${fmt.format(cross.excluded.missingWeather)}件は入れていません。` : '',
       ].join(''))}`, false)}
-    ${majorBlock(h.city)}`;
+    ${majorBlock(h.city)}
+    ${statsBlock(h.city)}`;
 
   const focus = top.find((d) => d.day === h.focusDay);
   const focusIncidents: Incident[] = (focus?.rows ?? [])
@@ -1074,8 +1150,22 @@ function renderHistory(): void {
   pushMap();
 }
 
+function searchFromInput(): void {
+  state.hist.bookQ = (($('book-q') as HTMLInputElement | null)?.value ?? '').trim();
+  render();
+  document.getElementById('book-q')?.focus();
+}
+$('results').addEventListener('keydown', (e) => {
+  if ((e.target as HTMLElement).id === 'book-q' && e.key === 'Enter') { e.preventDefault(); searchFromInput(); }
+});
 $('results').addEventListener('change', (e) => {
   const el = e.target as HTMLSelectElement;
+  if (el.id === 'stats-station' || el.id === 'stats-ktype') {
+    if (el.id === 'stats-station') state.hist.station = el.value;
+    else state.hist.kobanType = el.value;
+    render();
+    return;
+  }
   if (el.id === 'trial-month') {
     state.trialMonth = el.value;
     state.trialPinned = false;
@@ -1102,6 +1192,7 @@ $('results').addEventListener('change', (e) => {
 });
 $('results').addEventListener('click', (e) => {
   const target = e.target as HTMLElement;
+  if (target.closest('button[data-book-search]')) { searchFromInput(); return; }
   if (target.closest('#cross-swap')) {
     [state.hist.crossRow, state.hist.crossCol] = [state.hist.crossCol, state.hist.crossRow];
     render();
@@ -1787,7 +1878,98 @@ const toolRemoveSpot: WebMcpTool = {
   },
 };
 
-const PATROL_TOOLS = [toolOptions, toolPlan, toolTrial, toolHistory, toolHighlight, toolMajor, toolAddSpot, toolListSpots, toolRemoveSpot];
+const statsSource = (src: { name: string; url: string; pdf?: string; pages: string }) => ({ name: src.name, url: src.url, pdf: src.pdf, pages: src.pages });
+
+const toolCrimeStats: WebMcpTool = {
+  name: 'get_crime_stats',
+  description: '沖縄県警察の犯罪統計書（2024年）から、刑法犯の罪種別・市町村別の年間の認知件数（実績）を返します。市町村を指定すると、その市町村のすべての罪種の件数と県内順位を返します。罪種を指定すると、その罪種の多い市町村の順位を返します。地図や予測とは別の、年間の実績です。画面は切り替えません。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      city: { type: 'string', description: '市町村（例：那覇市）。省くと沖縄県全体' },
+      type: { type: 'string', description: '罪種（例：窃盗犯、侵入盗、暴行、詐欺）。省くと刑法犯総数' },
+    },
+  },
+  annotations: { readOnlyHint: true },
+  execute: async (input) => {
+    const d = await penalData.load();
+    const type = findStatType(d, input.type);
+    const city = input.city == null || input.city === '' ? null : parseCity(input.city, d.cities.map((c) => c.city));
+    const one = city ? cityStats(d, city) : null;
+    const ranking = rankCities(d, type.key);
+    return {
+      actual: {
+        data_kind: DATA_KIND.actual,
+        year: d.year,
+        measure: d.measure,
+        type: type.label,
+        okinawa_total: d.total.counts[d.types.indexOf(type)] ?? 0,
+        ...(one ? { city: { city: one.city, counts: one.counts, rank_by_total_in_okinawa: one.rank, rank_by_type: ranking.find((r) => r.city === one.city)?.rank ?? null } } : {}),
+        top_cities: ranking.slice(0, 10),
+        types: d.types.map((t) => t.label),
+      },
+      source: statsSource(d.source),
+      notes: ['市町村ごとの年間の件数で、日付や地点は含みません。「不明」は起きた市町村が分からないものです。'],
+    };
+  },
+};
+
+const toolKobanStats: WebMcpTool = {
+  name: 'get_koban_stats',
+  description: '沖縄県警察の犯罪統計書（2024年）から、警察署ごとの交番・駐在所別の刑法犯の年間の認知件数（実績）を返します。交番・駐在所の位置は統計書に無いため返しません。画面は切り替えません。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      station: { type: 'string', description: '警察署（例：那覇警察署、沖縄）。省くと警察署の一覧と署ごとの件数' },
+      type: { type: 'string', description: '罪種（例：窃盗犯、侵入盗）。省くと刑法犯総数' },
+    },
+  },
+  annotations: { readOnlyHint: true },
+  execute: async (input) => {
+    const d = await kobanData.load();
+    const type = findStatType(d, input.type);
+    const i = d.types.indexOf(type);
+    const base = { data_kind: DATA_KIND.actual, year: d.year, measure: d.measure, type: type.label };
+    if (input.station == null || input.station === '') {
+      return { actual: { ...base, stations: d.stations.map((s) => ({ station: s.station, incidents: s.total[i] ?? 0 })) }, source: statsSource(d.source) };
+    }
+    const k = kobanStats(d, String(input.station), type.key);
+    return {
+      actual: { ...base, station: k.station, incidents: k.total, koban: k.koban.map((x) => ({ name: x.name, incidents: x.n })) },
+      source: statsSource(d.source),
+      notes: ['「不明」は、ほかの署の管内で起きたものや、起きた場所が分からないものです。'],
+    };
+  },
+};
+
+const toolSearchBook: WebMcpTool = {
+  name: 'search_crime_stats_book',
+  description: '沖縄県警察の犯罪統計書（令和６年＝2024年の統計）の本文を言葉で探し、当てはまるページの番号・見出し・前後の文と、PDF のページへのリンクを返します。空白で区切った言葉は、すべて含むページを返します。本文の文字をそのまま返すため、表の数字は列がずれて見えることがあります。数字は元の PDF で確かめてください。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      query: { type: 'string', description: '探す言葉（例：ひったくり、侵入盗 那覇）' },
+      limit: { type: 'integer', minimum: 1, maximum: 20, description: '返すページの数（省くと5）' },
+    },
+    required: ['query'],
+  },
+  annotations: { readOnlyHint: true },
+  execute: async (input) => {
+    const d = await bookData.load();
+    const limit = Math.min(20, Math.max(1, Number(input.limit) || 5));
+    const r = searchBook(d, String(input.query ?? ''), limit);
+    return {
+      data_kind: '統計書の本文（県警が公開した PDF の文字をそのまま取り出したもの）',
+      query: input.query,
+      pages_found: r.total,
+      hits: r.hits.map((x) => ({ ...x, link: `${d.source.pdf ?? d.source.url}#page=${x.pdf_page}` })),
+      source: statsSource(d.source),
+      notes: ['page は統計書に印刷されたページ番号（読めなかったページは null）、pdf_page は PDF の何枚目かです。'],
+    };
+  },
+};
+
+const PATROL_TOOLS = [toolOptions, toolPlan, toolTrial, toolHistory, toolHighlight, toolMajor, toolCrimeStats, toolKobanStats, toolSearchBook, toolAddSpot, toolListSpots, toolRemoveSpot];
 
 // ---------- はじめ ----------
 renderViews();
