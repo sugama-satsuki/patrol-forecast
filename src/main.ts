@@ -17,6 +17,7 @@ import {
   type Multipliers,
   type Town,
   type TypeCoef,
+  type SlotEval,
 } from './model';
 import { FEW_INCIDENTS, isFewIncidents, summarizeMonths, type MonthScore } from './months';
 import { compareWithFixed, formatExpected, rankOf } from './format';
@@ -27,8 +28,9 @@ import { majorOf, majorRanking, majorTotals, type MajorCrimes } from './major';
 import { activeSection, isOpen, sectionHtml } from './sections';
 import { hashOf, MODES, modeFromHash, tabOf, trialToggle, type Mode } from './view';
 import { dateOf, monthlyCounts, monthlyRain, topDays, townCounts, townProfile, crossTab, dayKind, DIMENSIONS, heatBin, heatBins, type CrossTable, type DimKey, type HistoryRow } from './history';
-import { activeFilterLabel, applyFilters, describeFilters, emptyFilters, facetCounts, FILTER_DIMS, funnel, matchesDay, type FilterContext, type FilterKey, type Filters } from './filter';
+import { activeFilterLabel, applyFilters, BLOCK_NAMES, describeFilters, emptyFilters, facetCounts, FILTER_DIMS, funnel, matchesDay, type FilterContext, type FilterKey, type Filters } from './filter';
 import { boundsOf, columnPolygon, isNightBlock, type LngLat } from './geo';
+import { BLOCK_KEYS, DATA_KIND, filterChoices, filtersFromLabels, modelContextOf, parseBlock, parseCity, parseDate, parseOption, parseWeather, registerTools, type WebMcpTool } from './webmcp';
 import { addPatrolLayers, BASEMAPS, createMap, loadMachGl, pushPatrolData, styleUrl, type BasemapKind, type MachMap, type MapMouseEvent } from './map';
 
 interface Meta {
@@ -60,6 +62,7 @@ interface WeatherData {
 
 const BLOCKS = ['深夜 0〜6時', '午前 6〜12時', '午後 12〜18時', '夜 18〜24時'];
 const BLOCK_SHORT = ['深夜', '午前', '午後', '夜'];
+const K_OPTIONS = [5, 10, 15, 20];
 const WEATHERS = [
   { key: 'dry', name: '晴れ', precip: 0 },
   { key: 'rain', name: '雨', precip: 3 },
@@ -163,34 +166,54 @@ const monthLabelOf = (month: string) => `${month.slice(0, 4)}年${Number(month.s
 /** 過去データで試す月のデータ：その前の月末までで学習した見込み・係数、その月の日ごとの天気と被害（実績） */
 interface TrialMonth { month: string; trainEnd: string; base: Base; coefs: Coefs; days: Record<string, TestDay[]>; incidents: Incident[] }
 const trialMonths = new Map<string, TrialMonth>([[meta.testMonth, { month: meta.testMonth, trainEnd: meta.backtestTrainEnd, base: baseBt, coefs: coefsBt, days: testDays, incidents }]]);
-const trialLoading = new Set<string>();
-/** 月のデータ。まだ読んでいなければ読み始めて null を返し、読み終わったら描き直す */
-function trialMonth(month: string): TrialMonth | null {
+const trialLoading = new Map<string, Promise<TrialMonth>>();
+/** 月のデータを読む。読み終わったら描き直す */
+function loadTrialMonth(month: string): Promise<TrialMonth> {
   const hit = trialMonths.get(month);
-  if (hit || trialLoading.has(month)) return hit ?? null;
-  trialLoading.add(month);
-  load<{ month: string; trainEnd: string; base: Base; context: Record<string, TypeCoef>; days: Record<string, TestDay[]> }>(`trial/${month}.json`)
+  if (hit) return Promise.resolve(hit);
+  const loading = trialLoading.get(month);
+  if (loading) return loading;
+  const p = load<{ month: string; trainEnd: string; base: Base; context: Record<string, TypeCoef>; days: Record<string, TestDay[]> }>(`trial/${month}.json`)
     .then((t) => {
       const inc = testMonthIncidents(history.rows, history.start, month).map(([tt, day, b, ti]) => ({ t: tt, d: `${month}-${String(day).padStart(2, '0')}`, b, type: typeKeys[ti] }));
-      trialMonths.set(month, { month, trainEnd: t.trainEnd, base: t.base, coefs: { features: meta.features, types: t.context }, days: t.days, incidents: inc });
+      const td: TrialMonth = { month, trainEnd: t.trainEnd, base: t.base, coefs: { features: meta.features, types: t.context }, days: t.days, incidents: inc };
+      trialMonths.set(month, td);
+      return td;
     })
-    .catch((e: Error) => { trialError = `${monthLabelOf(month)}のデータを読めませんでした（${e.message}）`; })
+    .catch((e: Error) => {
+      trialError = `${monthLabelOf(month)}のデータを読めませんでした（${e.message}）`;
+      throw new Error(trialError);
+    })
     .finally(() => { trialLoading.delete(month); render(); });
-  return null;
+  trialLoading.set(month, p);
+  return p;
+}
+/** 月のデータ。まだ読んでいなければ読み始めて null を返す */
+function trialMonth(month: string): TrialMonth | null {
+  const hit = trialMonths.get(month);
+  if (!hit) loadTrialMonth(month).catch(() => undefined);
+  return hit ?? null;
 }
 let trialError = '';
 
 /** 重要犯罪の市町村別の年間件数（県警の統計書）。まだ読んでいなければ読み始めて null を返し、読み終わったら描き直す */
 let majorData: MajorCrimes | null = null;
 let majorState: 'idle' | 'loading' | 'error' = 'idle';
-function majorCrimes(): MajorCrimes | null {
-  if (majorData || majorState !== 'idle') return majorData;
+let majorLoading: Promise<MajorCrimes> | null = null;
+/** 重要犯罪のデータを読む。読み終わったら、過去の被害の画面なら描き直す */
+function loadMajorCrimes(): Promise<MajorCrimes> {
+  if (majorData) return Promise.resolve(majorData);
+  if (majorLoading) return majorLoading;
   majorState = 'loading';
-  load<MajorCrimes>('major_crimes.json')
-    .then((d) => { majorData = d; majorState = 'idle'; })
-    .catch(() => { majorState = 'error'; })
-    .finally(() => { if (state.mode === 'history') render(); });
-  return null;
+  majorLoading = load<MajorCrimes>('major_crimes.json')
+    .then((d) => { majorData = d; majorState = 'idle'; return d; })
+    .catch((e: Error) => { majorState = 'error'; throw e; })
+    .finally(() => { majorLoading = null; if (state.mode === 'history') render(); });
+  return majorLoading;
+}
+function majorCrimes(): MajorCrimes | null {
+  if (!majorData && majorState === 'idle') loadMajorCrimes().catch(() => undefined);
+  return majorData;
 }
 /** いま地図・結果に出している過去データの月（今日の提案では12月） */
 const shownTrial = (): TrialMonth => (state.mode === 'trial' ? trialMonths.get(state.trialMonth) : undefined) ?? trialMonths.get(meta.testMonth)!;
@@ -360,7 +383,7 @@ function renderForm(): void {
     </div>
     <div class="field">
       <div class="field-label">巡回するか所数</div>
-      ${seg('k', [5, 10, 15, 20].map((k) => ({ v: String(k), label: `${k}か所` })), String(state.k))}
+      ${seg('k', K_OPTIONS.map((k) => ({ v: String(k), label: `${k}か所` })), String(state.k))}
     </div>
     ${state.mode === 'trial' ? '' : `
     <h3 class="lgroup">いつ回るか</h3>
@@ -486,6 +509,8 @@ function townDetail(id: number): string {
 
 interface MapView { risks: Map<number, number>; order: number[]; incidents: Incident[]; ids: number[]; mult: Multipliers; base: Base; history?: Array<{ town: number; n: number }> }
 let lastView: MapView | null = null;
+/** 過去データで試す月の、被害のあった日・時間帯ごとの成績 */
+let lastSlots: SlotEval[] = [];
 let lastHistRows: HistoryRow[] = [];
 let lastHistSentence = '';
 
@@ -513,6 +538,7 @@ function render(): void {
   const days = regionDays(td.days).map((d) => ({ ...d, mult: contextMultipliers(td.coefs, d.ctx) }));
   const ev = evaluateMonth({ base: td.base, days, incidents: td.incidents, townIds: ids, k: state.k, fixedTop: fixedTopFor(ids, td.base) });
   const best = bestSlot(ev.slots);
+  lastSlots = ev.slots;
   if (state.mode === 'trial' && (!state.trialPinned || !ev.slots.some((x) => x.date === state.trialDate && x.block === state.block))) {
     const first = firstSlot(ev.slots, state.planBlock);
     state.trialPinned = false;
@@ -1294,6 +1320,237 @@ document.querySelector('.tabbar')!.addEventListener('click', (e) => {
   if (b) setTab(b.dataset.tab!);
 });
 
+// ---------- WebMCP（AI エージェントに渡すツール） ----------
+const TMAX_OPTIONS = Array.from({ length: 26 }, (_, i) => 10 + i);
+const cityNames = () => cities.map(([c]) => c);
+const round = (v: number, d = 2) => Number(v.toFixed(d));
+const spotOf = (id: number, i: number, risks: Map<number, number>, base: Base, mult: Multipliers) => {
+  const t = townsById.get(id)!;
+  return { order: i + 1, town: t.name, city: t.city, expected_incidents: round(risks.get(id) ?? 0, 3), main_type: mainType(base, id, mult, state.block), lng: round(t.lng, 5), lat: round(t.lat, 5) };
+};
+const LOCATION_NOTE = '巡回先の位置（lng・lat）は町丁目の代表点です。';
+
+const toolOptions: WebMcpTool = {
+  name: 'get_patrol_options',
+  description: '沖縄県の犯罪予測パトロールデモで選べる条件を返します（巡回の提案で選べる地域・時間帯・天気・最高気温・か所数、過去データで試せる月、過去の被害の期間と絞り込みの条件）。ほかのツールを呼ぶ前に使ってください。',
+  inputSchema: { type: 'object', properties: {} },
+  annotations: { readOnlyHint: true },
+  execute: async () => ({
+    current_screen: { plan: '今日の提案', trial: '過去データで試す', history: '過去の被害' }[state.mode],
+    plan: {
+      cities: cityNames(),
+      time_blocks: BLOCKS,
+      weathers: WEATHERS.map((w) => w.name),
+      max_temp_c: { min: TMAX_OPTIONS[0], max: TMAX_OPTIONS.at(-1) },
+      spots: K_OPTIONS,
+      current: { city: state.city, date: state.planDate, time_block: BLOCKS[state.mode === 'plan' ? state.block : state.planBlock], weather: WEATHERS.find((w) => w.key === state.weather)!.name, max_temp_c: state.tmax, spots: state.k },
+    },
+    trial: { months: backtestMonths.months.map((m) => ({ month: m.month, trained_until: m.trainEnd })) },
+    history: {
+      period: { from: history.start, to: history.end },
+      cities: ['沖縄県全体', ...history.cities],
+      filters: filterChoices(filterContext()),
+    },
+    major_crimes: { year: 2024, note: 'get_major_crimes で、市町村別の重要犯罪の年間件数（県警の統計書）を返します。' },
+  }),
+};
+
+const toolPlan: WebMcpTool = {
+  name: 'make_patrol_plan',
+  description: '地域・日付・時間帯・天気・最高気温・か所数から、巡回先と回る順番を出し、画面の「今日の提案」もその条件に切り替えます。見込み件数は過去の被害から計算した予測で、実際に起きた件数ではありません。省いた条件は画面でいま選ばれている値を使います。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      city: { type: 'string', description: '地域（例：那覇市）。get_patrol_options の plan.cities から選ぶ' },
+      date: { type: 'string', description: '日付（YYYY-MM-DD）' },
+      time_block: { type: 'string', enum: [...BLOCK_KEYS], description: '時間帯：深夜（0〜6時）・午前（6〜12時）・午後（12〜18時）・夜（18〜24時）' },
+      weather: { type: 'string', enum: WEATHERS.map((w) => w.name), description: 'その日の天気' },
+      max_temp_c: { type: 'integer', minimum: TMAX_OPTIONS[0], maximum: TMAX_OPTIONS.at(-1), description: 'その日の最高気温（℃）' },
+      spots: { type: 'integer', enum: K_OPTIONS, description: '巡回するか所数' },
+    },
+  },
+  execute: async (input) => {
+    const city = parseCity(input.city, cityNames(), state.city);
+    const date = parseDate(input.date, state.planDate);
+    const block = parseBlock(input.time_block, state.mode === 'plan' ? state.block : state.planBlock);
+    const weather = parseWeather(input.weather, state.weather);
+    const tmax = parseOption(input.max_temp_c, TMAX_OPTIONS, '最高気温', state.tmax);
+    const k = parseOption(input.spots, K_OPTIONS, 'か所数', state.k);
+    setMode('plan');
+    Object.assign(state, { city, planDate: date, block, weather, tmax, k, focusTown: null, trialPinned: false });
+    render();
+    fitCity();
+    const v = lastView!;
+    const all = [...v.risks.values()].reduce((a, b) => a + b, 0);
+    const covered = v.order.reduce((a, id) => a + (v.risks.get(id) ?? 0), 0);
+    return {
+      screen: '今日の提案',
+      conditions: { city, date, time_block: BLOCKS[block], weather: WEATHERS.find((w) => w.key === weather)!.name, max_temp_c: tmax, spots: k },
+      predicted: {
+        data_kind: DATA_KIND.predicted,
+        unit: 'この時間帯の見込み件数',
+        expected_incidents_at_spots: round(covered),
+        expected_incidents_in_city: round(all),
+        share_percent: all ? Math.round((covered / all) * 100) : 0,
+        route: v.order.map((id, i) => spotOf(id, i, v.risks, v.base, v.mult)),
+        how_chosen: '見込みの高い町丁目から始め、近い順につないでいます。',
+      },
+      calculated: {
+        data_kind: DATA_KIND.calculated,
+        straight_distance_km: round(totalDistanceKm(v.order, townsById), 1),
+        moon_illumination_percent: Math.round(moonIllumination(date) * 100),
+      },
+      notes: [LOCATION_NOTE],
+    };
+  },
+};
+
+const toolTrial: WebMcpTool = {
+  name: 'check_with_past_data',
+  description: '巡回の提案と同じ選び方を過去のデータで試し、画面の「過去データで試す」もその条件に切り替えます。選んだ月の前の月末までのデータだけで巡回先を選び（予測）、その月に実際に起きた被害（実績）と比べます。6か月の成績（巡回先で起きていた被害の件数と、過去の多発地点を毎回まわった場合の件数）も返します。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      city: { type: 'string', description: '地域（例：那覇市）' },
+      month: { type: 'string', description: '試す月（YYYY-MM）。get_patrol_options の trial.months から選ぶ' },
+      spots: { type: 'integer', enum: K_OPTIONS, description: '巡回するか所数' },
+      date: { type: 'string', description: '見る日（YYYY-MM-DD）。time_block と一緒に指定する。被害のあった日・時間帯だけ選べる。省くと最初の被害のあった時間帯' },
+      time_block: { type: 'string', enum: [...BLOCK_KEYS], description: '見る時間帯' },
+    },
+  },
+  execute: async (input) => {
+    const city = parseCity(input.city, cityNames(), state.city);
+    const months = backtestMonths.months.map((m) => m.month);
+    const month = input.month == null || input.month === '' ? state.trialMonth : String(input.month);
+    if (!months.includes(month)) throw new Error(`試す月は次から選んでください：${months.join('、')}`);
+    const k = parseOption(input.spots, K_OPTIONS, 'か所数', state.k);
+    const want = input.date != null && input.date !== '' ? { date: parseDate(input.date), block: parseBlock(input.time_block, state.block) } : null;
+    setMode('trial');
+    Object.assign(state, { city, trialMonth: month, k, focusTown: null, trialPinned: false });
+    await loadTrialMonth(month);
+    if (want) Object.assign(state, { trialDate: want.date, block: want.block, trialPinned: true });
+    render();
+    fitCity();
+    const td = trialMonths.get(month)!;
+    const v = lastView!;
+    const chosen = new Set(v.order);
+    const rows = monthScores();
+    const tot = summarizeMonths(rows).total;
+    const notes = [LOCATION_NOTE];
+    if (want && (state.trialDate !== want.date || state.block !== want.block)) notes.push(`${want.date} ${BLOCKS[want.block]}は被害が無かったため、${state.trialDate} ${BLOCKS[state.block]}を出しています。`);
+    if (isFewIncidents(rows.length ? tot.actual / rows.length : 0)) notes.push(`この地域は1か月の被害が平均${FEW_INCIDENTS}件未満のため、1件当たるかどうかで成績が大きく変わります。`);
+    return {
+      screen: '過去データで試す',
+      conditions: { city, month, trained_until: td.trainEnd, date: state.trialDate, time_block: BLOCKS[state.block], spots: k },
+      predicted: {
+        data_kind: DATA_KIND.predicted,
+        note: `${td.trainEnd} までのデータだけで選んだ巡回先です。`,
+        unit: 'expected_incidents はこの時間帯の見込み件数',
+        route: v.order.map((id, i) => spotOf(id, i, v.risks, v.base, v.mult)),
+      },
+      actual: {
+        data_kind: DATA_KIND.actual,
+        incidents_in_city: v.incidents.length,
+        incidents_at_spots: v.incidents.filter((x) => chosen.has(x.t)).length,
+        incidents: v.incidents.map((x) => ({ town: townsById.get(x.t)!.name, type: typeLabel[x.type!] ?? '', at_spot: chosen.has(x.t) })),
+      },
+      slots_with_incidents: [...lastSlots]
+        .sort((a, b) => a.date.localeCompare(b.date) || a.block - b.block)
+        .map((x) => ({ date: x.date, time_block: BLOCKS[x.block], incidents_in_city: x.actual, incidents_at_spots: x.model })),
+      six_month_score: {
+        data_kind: DATA_KIND.verified,
+        unit: '件（1件＝被害に遭った1人）',
+        months: rows.map((r) => ({ month: r.month, incidents_in_city: r.actual, at_suggested_spots: r.model, at_fixed_hotspots: r.fixed })),
+        total: { incidents_in_city: tot.actual, at_suggested_spots: tot.model, at_fixed_hotspots: tot.fixed },
+        comparison: `過去の多発地点を毎回まわるのと比べて ${compareWithFixed(tot.model, tot.fixed)}`,
+      },
+      notes,
+    };
+  },
+};
+
+const toolHistory: WebMcpTool = {
+  name: 'get_past_incidents',
+  description: `${history.start}〜${history.end}に実際に起きた被害（警察が公開した記録）を、地域と条件で絞って数え、画面の「過去の被害」もその条件に切り替えます。予測は入っていません。条件の項目と選択肢の名前は get_patrol_options の history.filters にあります。`,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      city: { type: 'string', description: '地域（例：那覇市）。沖縄県全体なら「沖縄県全体」か省く' },
+      filters: {
+        type: 'object',
+        description: '絞る条件。{ 項目: [選択肢の名前, …] }。同じ項目の中は「または」、項目どうしは「かつ」。例：{ "year": ["2024年"], "block": ["夜（18〜24時）"] }',
+        properties: Object.fromEntries(FILTER_DIMS.map((d) => [d.key, { type: 'array', items: { type: 'string' }, description: d.name }])),
+      },
+    },
+  },
+  execute: async (input) => {
+    const raw = input.city == null ? '' : String(input.city).trim();
+    const city = raw === '' || raw === '沖縄県全体' || raw === '県全体' ? '' : parseCity(raw, history.cities);
+    const ctx = filterContext();
+    const f = filtersFromLabels(input.filters, ctx);
+    setMode('history');
+    Object.assign(state.hist, { city, f, focusDay: null });
+    state.focusTown = null;
+    render();
+    fitCity();
+    const rows = lastHistRows;
+    const count = (key: (r: HistoryRow) => string) => {
+      const m = new Map<string, number>();
+      for (const r of rows) m.set(key(r), (m.get(key(r)) ?? 0) + 1);
+      return Object.fromEntries([...m].sort((a, b) => b[1] - a[1]));
+    };
+    const tc = townCounts(rows);
+    return {
+      screen: '過去の被害',
+      conditions: { city: city || '沖縄県全体', filters: describeFilters(f, filterContext(), city || '沖縄県全体') },
+      actual: {
+        data_kind: DATA_KIND.actual,
+        period: { from: history.start, to: history.end },
+        incidents: rows.length,
+        steps: funnel(cityRows(), filterContext(), f).map((s) => ({ condition: s.label, incidents: s.n })),
+        by_year: count((r) => dateOf(history.start, r[2]).slice(0, 4)),
+        by_time_block: count((r) => (r[3] < 0 ? '時刻不明' : BLOCK_NAMES[Math.floor(r[3] / 6)]!)),
+        by_type: count((r) => meta.types[r[4]]?.label ?? '不明'),
+        top_towns: tc.filter((x) => x.town >= 0).slice(0, 10).map((x) => ({ town: townsById.get(x.town)?.name ?? '', city: townsById.get(x.town)?.city ?? '', incidents: x.n })),
+        incidents_without_town: rows.filter((r) => r[1] < 0).length,
+      },
+      notes: ['町丁目は、記録の住所の町丁目です。町丁目の分からない被害は incidents_without_town に数えています。'],
+    };
+  },
+};
+
+const toolMajor: WebMcpTool = {
+  name: 'get_major_crimes',
+  description: '沖縄県の市町村別の重要犯罪（殺人・強盗・放火・不同意性交等・略取誘拐・人身売買・不同意わいせつ）の年間の認知件数（2024年、沖縄県警察の統計書）を返します。地図や予測とは別の、年間の実績です。画面は切り替えません。',
+  inputSchema: {
+    type: 'object',
+    properties: { city: { type: 'string', description: '市町村（例：那覇市）。省くと県全体と上位10の市町村' } },
+  },
+  annotations: { readOnlyHint: true },
+  execute: async (input) => {
+    const d = await loadMajorCrimes();
+    const names = d.cities.map((c) => c.city);
+    const city = input.city == null || input.city === '' ? null : parseCity(input.city, names);
+    const byType = (counts: number[]) => Object.fromEntries(d.types.map((t, i) => [t, counts[i] ?? 0]));
+    const t = majorTotals(d);
+    const one = city ? majorOf(d, city) : null;
+    return {
+      actual: {
+        data_kind: DATA_KIND.actual,
+        year: d.year,
+        measure: d.measure,
+        okinawa: { by_type: byType(t.byType), total: t.total },
+        ...(one ? { city: { city: one.city, by_type: byType(one.counts), total: one.total, rank_in_okinawa: one.rank } } : {}),
+        top_cities: majorRanking(d).filter((r) => r.rank != null).slice(0, 10).map((r) => ({ city: r.city, total: r.total, rank: r.rank })),
+      },
+      source: d.source,
+      notes: ['市町村ごとの年間の件数で、場所（緯度経度）や日時は含みません。'],
+    };
+  },
+};
+
+const PATROL_TOOLS = [toolOptions, toolPlan, toolTrial, toolHistory, toolMajor];
+
 // ---------- はじめ ----------
 renderViews();
 $('data-source').className = `source ${dataSource.kind}`;
@@ -1308,6 +1565,8 @@ renderBasemapNav();
 renderPatterns();
 renderAbout();
 render();
+const modelContext = modelContextOf(document as { modelContext?: unknown }, navigator as { modelContext?: unknown });
+if (modelContext) void registerTools(modelContext, PATROL_TOOLS);
 
 try {
   const key = (import.meta.env.VITE_GEOLONIA_API_KEY as string | undefined) || 'YOUR-API-KEY';
