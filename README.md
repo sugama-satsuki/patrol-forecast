@@ -98,4 +98,5 @@ WebMCP に対応したブラウザでは、このページの機能をツール�
 
 - 警察に届けられた被害だけが対象です。届けが多い地域ほど「危ない」と出やすく、巡回が増えるとさらに届けが増える、という偏りが起こりえます。
 - 対象は街頭の盗みなど 7 罪種だけです。殺人・強盗・放火・不同意性交等などの重要犯罪は、事件ごとのデータが公開されていないため、予測には入っていません。市町村ごとの年間件数（2024年）は、沖縄県警察の[令和６年犯罪統計書](https://www.police.pref.okinawa.jp/docs/2025103000014/)（PDF の表）から `scripts/extract_major_crimes.py` で読み取って `public/data/major_crimes.json` に入れ、「過去の被害」タブに予測とは別に出しています。
+- 同じ統計書から、刑法犯の罪種別・市町村別の件数（`scripts/extract_penal_by_city.py` → `public/data/penal_by_city.json`）、交番・駐在所別の件数（`scripts/extract_koban.py` → `public/data/koban_counts.json`）、本文のテキスト（`scripts/build_stats_text.py` → `public/data/stats_text.json`）も取り出し、「過去の被害」タブの「統計書」に出しています。表の数は合計・小計と合うことを確かめています。交番・駐在所の位置は統計書に無いため、地図には出していません。窃盗の手口別・交番別の表は、まだ取り出していません。
 - 「救えたかもしれない人」は推定です。巡回で防げる割合は仮の値で、画面で 10〜50% の間を動かせます。
