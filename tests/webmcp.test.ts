@@ -133,11 +133,12 @@ describe('過去の被害の条件を、画面と同じ名前で受け付ける'
 });
 
 describe('混ぜるな危険：結果の値に確かさの区別を付ける', () => {
-  test('予測・実績・計算・検証を別の言葉で示す', () => {
+  test('予測・実績・計算・検証・登録を別の言葉で示す', () => {
     expect(DATA_KIND.predicted).toMatch(/^予測/);
     expect(DATA_KIND.actual).toMatch(/^実績/);
     expect(DATA_KIND.calculated).toMatch(/^計算/);
     expect(DATA_KIND.verified).toMatch(/^検証/);
-    expect(new Set(Object.values(DATA_KIND)).size).toBe(4);
+    expect(DATA_KIND.user).toMatch(/^登録/);
+    expect(new Set(Object.values(DATA_KIND)).size).toBe(5);
   });
 });
