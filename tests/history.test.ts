@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import fs from 'node:fs';
-import { crossTab, dateOf, filterHistory, monthlyCounts, townCounts, townProfile, type HistoryRow } from '../src/history';
+import { crossTab, dateOf, filterHistory, monthlyCounts, highlightTowns, townCounts, townProfile, type HistoryRow } from '../src/history';
 
 // [市区町村, 町丁目(-1=代表点なし), 開始日からの日数, 時(-1=不明), 罪種]
 const rows: HistoryRow[] = [
@@ -131,5 +131,22 @@ describe('なぜここか：町丁目ひとつの過去の被害', () => {
     const p = townProfile(rows, 7, { start: '2023-01-01', types: 3, untilDay: 900 });
     expect(p.total).toBe(4);
     expect(p.recent[0]![2]).toBe(800);
+  });
+});
+
+describe('地図で強調する、被害の多い町丁目', () => {
+  const counts = [{ town: 3, n: 9 }, { town: -1, n: 8 }, { town: 1, n: 5 }, { town: 7, n: 5 }, { town: 2, n: 1 }];
+  test('代表点の無い被害を除いて、多い順に上から選ぶ', () => {
+    expect(highlightTowns(counts, 2).towns).toEqual([{ town: 3, n: 9, rank: 1 }, { town: 1, n: 5, rank: 2 }]);
+  });
+  test('境目で同じ件数の町丁目が外れたら、そのことを知らせる', () => {
+    expect(highlightTowns(counts, 2).tiedOut).toBe(1);
+    expect(highlightTowns(counts, 3).tiedOut).toBe(0);
+  });
+  test('同じ件数の町丁目には同じ順位を付ける', () => {
+    expect(highlightTowns(counts, 3).towns.map((t) => t.rank)).toEqual([1, 2, 2]);
+  });
+  test('被害が無ければ何も選ばない', () => {
+    expect(highlightTowns([], 5)).toEqual({ towns: [], tiedOut: 0 });
   });
 });
